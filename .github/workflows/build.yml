@@ -1,5 +1,4 @@
 name: Build APK
-
 on:
   push:
     branches: ['**']
@@ -7,66 +6,130 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Permessi minimi a livello di workflow: nessun job eredita scritture.
+# Solo il job "release" alza contents: write, e solo per pubblicare la release.
 permissions:
-  contents: write   # per creare la release quando si pubblica un tag
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  # ---------------------------------------------------------------------------
+  # Job 1: build di debug. Nessun secret, nessun environment, sola lettura.
+  # Gira su push, pull_request e workflow_dispatch.
+  # ---------------------------------------------------------------------------
+  debug:
+    name: Build debug APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Build debug
+        run: gradle --no-daemon assembleDebug
+      # Solo l'APK di debug: il job non firma e non deve trascinarsi dietro
+      # artefatti di release.
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HyperDesktopUnlock-debug-${{ github.sha }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
 
-      # Firma di release solo se i secret ci sono (KEYSTORE_BASE64, KEYSTORE_PASSWORD,
-      # KEY_ALIAS, KEY_PASSWORD); senza, si produce solo l'APK di debug.
-      - name: Keystore
-        id: keystore
+  # ---------------------------------------------------------------------------
+  # Job 2: build firmata + pubblicazione. Parte solo dopo il debug, solo da
+  # push o workflow_dispatch, e solo da un tag v* o da un branch release/v*.
+  # Environment protetto "release" (da configurare su GitHub): i secret del
+  # keystore vanno messi lì, così richiedono approvazione.
+  # ---------------------------------------------------------------------------
+  release:
+    name: Build and publish release
+    needs: debug
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/v'))
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write   # solo qui: serve per creare/aggiornare la release
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # serve per le note del tag annotato
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      # Keystore e build firmata nello stesso step: la chiave viene creata e
+      # consumata qui, e resta sul runner solo fino allo step di pulizia che
+      # segue (if: always()), prima di qualunque upload o publish.
+      # Fail closed: se manca anche un solo secret non si costruisce nulla.
+      - name: Prepare keystore and build release
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > hyperdesktop-release.jks
-            printf 'storeFile=hyperdesktop-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
-              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
-            echo "release=true" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          missing=""
+          [ -n "${KEYSTORE_BASE64:-}" ] || missing="$missing KEYSTORE_BASE64"
+          [ -n "${KEYSTORE_PASSWORD:-}" ] || missing="$missing KEYSTORE_PASSWORD"
+          [ -n "${KEY_ALIAS:-}" ] || missing="$missing KEY_ALIAS"
+          [ -n "${KEY_PASSWORD:-}" ] || missing="$missing KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Secret del keystore mancanti:$missing"
+            exit 1
           fi
-
-      - name: Build debug
-        run: gradle --no-daemon assembleDebug
-
-      - name: Build release
-        if: steps.keystore.outputs.release == 'true'
-        run: gradle --no-daemon assembleRelease
-
-      - uses: actions/upload-artifact@v4
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > hyperdesktop-release.jks
+          printf 'storeFile=hyperdesktop-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+          gradle --no-daemon assembleRelease
+      # Pulizia sempre, anche se la build fallisce: nessun materiale di firma
+      # resta sul runner prima di upload e publish.
+      - name: Remove keystore
+        if: always()
+        run: rm -f hyperdesktop-release.jks keystore.properties
+      # Artefatto di release separato da quello di debug. Il nome usa lo SHA:
+      # github.ref_name contiene "/" sui branch release/v* e upload-artifact
+      # rifiuta gli slash nei nomi.
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
         with:
-          name: HyperDesktopUnlock-${{ github.sha }}
-          path: app/build/outputs/apk/**/*.apk
+          name: HyperDesktopUnlock-release-${{ github.sha }}
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-
-      # Pubblicazione, con l'APK firmato allegato, da un tag vX.Y.Z oppure da un branch
-      # release/vX.Y.Z (il tag lo crea il workflow). vX.Y.Z-qualcosa -> pre-release.
-      # Il tag deve corrispondere a versionName (senza la parte dopo il trattino).
-      # Note: release-notes/<tag>.md, altrimenti il messaggio del tag annotato o del commit.
+          retention-days: 14
+      # Pubblicazione, con l'APK firmato allegato, da un tag vX.Y.Z oppure da un
+      # branch release/vX.Y.Z (il tag lo crea il workflow). vX.Y.Z-qualcosa ->
+      # pre-release. Il tag deve corrispondere a versionName (senza la parte
+      # dopo il trattino). Note: release-notes/<tag>.md, altrimenti il messaggio
+      # del tag annotato o del commit.
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/v')
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}   # token solo in questo step
           REF_NAME: ${{ github.ref_name }}
-          RELEASE_BUILT: ${{ steps.keystore.outputs.release }}
         run: |
-          [ "$RELEASE_BUILT" = "true" ] || { echo "Senza i secret del keystore non si pubblica"; exit 1; }
+          set -euo pipefail
           tag="${REF_NAME#release/}"
           version="${tag#v}"; version="${version%%-*}"
           grep -q "versionName '$version'" app/build.gradle \
@@ -86,7 +149,3 @@ jobs:
             gh release create "$tag" "$apk" --target "$GITHUB_SHA" \
               --title "HyperDesktop Unlock $tag" --notes "$notes" $pre
           fi
-
-      - name: Remove keystore
-        if: always()
-        run: rm -f hyperdesktop-release.jks keystore.properties
