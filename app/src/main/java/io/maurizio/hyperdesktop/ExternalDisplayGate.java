@@ -32,6 +32,11 @@ public final class ExternalDisplayGate {
 
     /** id logico del display esterno in modalita' desktop, -1 se assente. */
     public static volatile int externalId = -1;
+    /**
+     * Display esterni vivi adesso, per id: quando se ne scollega uno e ne resta
+     * un altro, la sessione passa a quello invece di spegnersi.
+     */
+    static final ExternalDisplayTracker displays = new ExternalDisplayTracker();
 
     public static void hook(LoadPackageParam lp) {
         Class<?> dc = XposedHelpers.findClassIfExists("com.android.server.wm.DisplayContent", lp.classLoader);
@@ -41,20 +46,22 @@ public final class ExternalDisplayGate {
 
         int ctors = XposedBridge.hookAllConstructors(dc, new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
-                if (isExternal(p.thisObject)) {
-                    int id = displayIdOf(p.thisObject);
-                    present = true;
-                    externalId = id;
-                    XLog.i("[gate] display esterno COLLEGATO (id " + id + ")");
-                    if (!ModuleState.enabled()) {   // si segue solo il monitor: niente dock, telefono, sessione
-                        XLog.i("[gate] modulo spento dall'interruttore: nessuna azione");
-                        return;
-                    }
-                    DockAccessibility.onExternalAdded();
-                    SecondaryHomeHooks.cleanupSoon(2000);
-                    PhoneScreen.onExternalAdded();
-                    DesktopSession.onExternalAdded(id);
+                if (p.hasThrowable() || !isExternal(p.thisObject)) return;
+                int old = externalId;
+                displays.add(displayIdOf(p.thisObject), p.thisObject);
+                int id = displays.activeId();
+                if (id == old) return;   // gia' attivo: nessun doppione
+                externalId = id;
+                present = id > 0;
+                XLog.i("[gate] display esterno COLLEGATO (id " + id + ")");
+                if (!ModuleState.enabled()) {   // si segue solo il monitor: niente dock, telefono, sessione
+                    XLog.i("[gate] modulo spento dall'interruttore: nessuna azione");
+                    return;
                 }
+                DockAccessibility.onExternalAdded();
+                SecondaryHomeHooks.cleanupSoon(2000);
+                PhoneScreen.onExternalAdded();
+                DesktopSession.onExternalAdded(id);
             }
         }).size();
 
@@ -64,15 +71,29 @@ public final class ExternalDisplayGate {
             try {
                 XposedBridge.hookMethod(m, new XC_MethodHook() {
                     @Override protected void afterHookedMethod(MethodHookParam p) {
-                        if (isExternal(p.thisObject) && present) {
-                            present = false;
-                            externalId = -1;
-                            XLog.i("[gate] display esterno RIMOSSO");
-                            SecondaryHomeHooks.onExternalRemoved();
-                            PhoneScreen.onExternalRemoved();
-                            DockAccessibility.onExternalRemoved();
-                            DesktopSession.onExternalRemoved();
+                        if (p.hasThrowable()) return;
+                        // Nessuna riflessione sul tipo: un DisplayContent che non
+                        // conosciamo viene semplicemente ignorato dal registro.
+                        displays.remove(p.thisObject);
+                        int old = externalId;
+                        int id = displays.activeId();
+                        if (id == old) return;   // rimozione di un display non attivo o gia' gestita
+                        externalId = id;
+                        present = id > 0;
+                        if (id > 0) {
+                            XLog.i("[gate] display esterno RIMOSSO: passo al display " + id);
+                            PhoneScreen.onExternalTargetChanged(id);
+                            if (ModuleState.enabled()) {
+                                DesktopSession.onExternalAdded(id);
+                                SecondaryHomeHooks.cleanupSoon(2000);
+                            }
+                            return;
                         }
+                        XLog.i("[gate] display esterno RIMOSSO");
+                        SecondaryHomeHooks.onExternalRemoved();
+                        PhoneScreen.onExternalRemoved();
+                        DockAccessibility.onExternalRemoved();
+                        DesktopSession.onExternalRemoved();
                     }
                 });
                 n++;
