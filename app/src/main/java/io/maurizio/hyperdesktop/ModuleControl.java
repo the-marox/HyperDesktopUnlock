@@ -49,13 +49,12 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
 final class ModuleControl {
 
     private static final int BOOT_POLL_MS = 10_000;
-    private static final int MAX_ATTEMPTS = 60;
     /** Settings.Secure.SHOW_IME_WITH_HARD_KEYBOARD (@hide). */
     static final String KEY_SHOW_IME = "show_ime_with_hard_keyboard";
-
+    /** Cadenza dei tentativi di registrazione a fine avvio (10 s, poi 60 s). */
+    private static final BootRegistrationRetry RETRY = new BootRegistrationRetry();
     private static Handler handler;
     private static boolean registered;
-    private static int attempts;
 
     // ------------------------------------------------------------------
     // system_server
@@ -67,7 +66,6 @@ final class ModuleControl {
     private static final Runnable REGISTER = new Runnable() {
         @Override public void run() {
             if (registered) return;
-            attempts++;
             Context ctx = bootCompleted() ? systemContext() : null;
             if (ctx != null) {
                 try {
@@ -77,10 +75,16 @@ final class ModuleControl {
                             Context.RECEIVER_EXPORTED);
                     registered = true;
                     XLog.i("[control] pronto per i comandi dell'app");
-                    return;
                 } catch (Throwable t) { XLog.e("[control] registrazione fallita", t); }
             }
-            if (attempts < MAX_ATTEMPTS) handler().postDelayed(this, BOOT_POLL_MS);
+            // 0 = registrato: si smette; altrimenti 10 s, poi 60 s per sempre
+            long delay = RETRY.afterAttempt(registered);
+            if (delay == 0) return;
+            if (RETRY.enteringSlowMode()) {
+                XLog.i("[control] in attesa di sys.boot_completed: nuovi tentativi ogni "
+                        + (delay / 1000) + " s");
+            }
+            handler().postDelayed(this, delay);
         }
     };
 
@@ -274,7 +278,7 @@ final class ModuleControl {
                         if (registered && c != null) c.unregisterReceiver(SYSTEM_RECEIVER);
                     } catch (Throwable ignored) {}
                     registered = false;
-                    attempts = 0;
+                    RETRY.reset();
                     synchronized (ModuleControl.class) { handler = null; }
                     try { handler().postDelayed(REGISTER, BOOT_POLL_MS); } catch (Throwable ignored) {}
                 }
