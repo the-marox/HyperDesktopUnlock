@@ -97,6 +97,19 @@ public final class PhoneScreen {
         });
     }
 
+    /** Riassocia solo il touchpad gia' attivo quando cambia il monitor di destinazione. */
+    static void onExternalTargetChanged(final int id) {
+        handler().post(() -> {
+            if (ExternalDisplayGate.externalId != id || !turnedOff || !touchpadMode) return;
+            restore("cambio monitor");
+            Context c = systemContext();
+            if (c == null || !ModuleState.enabled() || !isInteractive()) return;
+            KeyguardManager km = c.getSystemService(KeyguardManager.class);
+            if (km == null || km.isKeyguardLocked() || ExternalDisplayGate.externalId != id) return;
+            turnOff(c, "cambio monitor", true);  // turnOff controlla anche il mirroring
+        });
+    }
+
     /** Win+P: telefono normale <-> spento (nel modo scelto nelle impostazioni). */
     static void toggle() {
         handler().post(new Runnable() {
