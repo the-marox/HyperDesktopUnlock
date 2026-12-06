@@ -19,7 +19,7 @@ android {
         minSdk 31
         targetSdk 35
         versionCode 245
-        versionName '1.12.15'
+        versionName '1.13.0'
     }
 
     signingConfigs {
