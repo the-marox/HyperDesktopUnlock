@@ -65,7 +65,7 @@ final class FreeformWindows {
         int dw = disp.width(), dh = disp.height(), top = topInset;
         float scale = lastScale;
 
-        Object wc = XposedHelpers.getObjectField(t.configuration, "windowConfiguration");
+        Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(t, "configuration"), "windowConfiguration");
         int mode = (Integer) XposedHelpers.callMethod(wc, "getWindowingMode");
         Rect cur = (Rect) XposedHelpers.callMethod(wc, "getBounds");
         boolean free = mode == FreeformLaunch.WINDOWING_MODE_FREEFORM;
