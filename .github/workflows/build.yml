@@ -37,6 +37,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      # Test JVM standalone in tests/: ogni tests/<Nome>Test.java si compila con
+      # app/src/main/java/.../<Nome>.java e si esegue con java (exit 1 = fallito).
+      - name: Run JVM tests
+        run: |
+          set -eu
+          src=app/src/main/java/io/maurizio/hyperdesktop
+          shopt -s nullglob
+          for t in tests/*Test.java; do
+            name=$(basename "$t" Test.java)
+            out="build/jvm-tests/$name"
+            echo "::group::$name"
+            javac -d "$out" "$src/$name.java" "$t"
+            java -cp "$out" "io.maurizio.hyperdesktop.${name}Test"
+            echo "::endgroup::"
+          done
       - name: Build debug
         run: gradle --no-daemon assembleDebug
       # Solo l'APK di debug: il job non firma e non deve trascinarsi dietro
