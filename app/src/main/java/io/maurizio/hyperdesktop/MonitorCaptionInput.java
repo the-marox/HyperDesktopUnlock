@@ -108,7 +108,9 @@ final class MonitorCaptionInput {
         n += XposedBridge.hookAllMethods(receiverClass, "onInputEvent", new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 Object e = p.args.length > 0 ? p.args[0] : null;
-                if (e instanceof MotionEvent) eventDisplay = ((MotionEvent) e).getDisplayId();
+                if (e instanceof MotionEvent) {
+                    try { eventDisplay = (Integer) XposedHelpers.callMethod(e, "getDisplayId"); } catch (Throwable ignored) {}
+                }
             }
         }).size();
         n += XposedBridge.hookAllMethods(ctl, "getInputMonitor", new XC_MethodHook() {
