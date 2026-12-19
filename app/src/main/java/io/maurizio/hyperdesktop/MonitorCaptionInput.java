@@ -189,6 +189,8 @@ final class MonitorCaptionInput {
         }
         // 5. misure del monitor durante i gesti sul monitor (vedi monitorMeasures)
         n += monitorMeasures(cl);
+        // 6. menu dei tre puntini sul display del task (vedi menuOnTaskDisplay)
+        n += menuOnTaskDisplay(cl);
         XLog.i("[caption] cornice delle finestre sul monitor: " + n + " hook");
         Diag.mark("caption", n >= 6);
     }
@@ -335,6 +337,74 @@ final class MonitorCaptionInput {
                 }
             }
         }
+        return null;
+    }
+
+    private static final String DOT = PKG + "miuimultiwinswitch.miuiwindowdecor.decoration.MiuiDecorationDot";
+    /** Display del task mentre MiuiDecorationDot.addWindow crea il menu (0 = nessuno). */
+    private static final ThreadLocal<int[]> menuDisplay = new ThreadLocal<int[]>() {
+        @Override protected int[] initialValue() { return new int[1]; }
+    };
+
+    /**
+     * Il menu dei tre puntini (MiuiDecorationDot.addWindow, layer "Caption Menu of
+     * Task=N") viene creato con Display e configurazione del task, ma il suo layer e'
+     * attaccato con mRootTDAOrganizer.attachToDisplayArea(0, ...): uno 0 scritto nel
+     * codice, quindi sotto l'area del TELEFONO. Sul monitor il menu si apriva (log del
+     * test 3: menuOpen=true, layerStack=0) ma non si vedeva ne' si poteva toccare.
+     * Mentre gira addWindow, l'attacco va al display del task se la sua area esiste.
+     */
+    private static int menuOnTaskDisplay(ClassLoader cl) {
+        Class<?> dot = XposedHelpers.findClassIfExists(DOT, cl);
+        if (dot == null) {
+            XLog.i("[caption] MiuiDecorationDot non trovata: menu dei tre puntini invariato");
+            return 0;
+        }
+        Class<?> org = null;
+        try { org = XposedHelpers.findField(dot, "mRootTDAOrganizer").getType(); } catch (Throwable ignored) {}
+        if (org == null || org.isInterface()) org = XposedHelpers.findClassIfExists("com.android.wm.shell.RootTaskDisplayAreaOrganizer", cl);
+        if (org == null) {
+            XLog.i("[caption] RootTaskDisplayAreaOrganizer non trovato: menu dei tre puntini invariato");
+            return 0;
+        }
+        int n = XposedBridge.hookAllMethods(dot, "addWindow", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                int d = 0;
+                if (active()) {
+                    try {
+                        Object ti = XposedHelpers.getObjectField(p.thisObject, "mRunningTaskInfo");
+                        if (ti != null) d = XposedHelpers.getIntField(ti, "displayId");
+                    } catch (Throwable ignored) {}
+                }
+                menuDisplay.get()[0] = Math.max(d, 0);
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) { menuDisplay.get()[0] = 0; }
+        }).size();
+        n += XposedBridge.hookAllMethods(org, "attachToDisplayArea", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                int d = menuDisplay.get()[0];
+                if (d <= 0 || p.args.length < 2 || !(p.args[0] instanceof Integer) || (Integer) p.args[0] != 0) return;
+                if (displayAreaLeash(p.thisObject, d) == null) {
+                    if (logged++ < 5) XLog.i("[caption] area del display " + d + " sconosciuta: menu lasciato al telefono");
+                    return;
+                }
+                p.args[0] = d;
+                if (menuLogged++ < 3) XLog.i("[caption] menu dei tre puntini attaccato al display " + d);
+            }
+        }).size();
+        XLog.i("[caption] menu dei tre puntini sul display del task: " + n + " hook");
+        return n;
+    }
+    private static int menuLogged;
+
+    /** Leash dell'area dei task del display, se l'organizer la conosce. */
+    private static Object displayAreaLeash(Object organizer, int displayId) {
+        try { return XposedHelpers.callMethod(organizer, "getDisplayAreaLeash", displayId); }
+        catch (Throwable ignored) {}
+        try {
+            SparseArray<?> leashes = (SparseArray<?>) XposedHelpers.getObjectField(organizer, "mLeashes");
+            return leashes.get(displayId);
+        } catch (Throwable ignored) {}
         return null;
     }
 
