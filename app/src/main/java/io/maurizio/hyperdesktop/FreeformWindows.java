@@ -47,6 +47,21 @@ final class FreeformWindows {
     static volatile float lastScale = 1f;
     /** Altezza della barra di stato del monitor, in pixel (0 se sconosciuta). */
     static volatile int topInset = 0;
+    /**
+     * Spazio per la cornice di HyperOS, che e' disegnata FUORI dai limiti del task: la
+     * barra con i tre puntini sopra, la maniglia sotto. Nel primo test (1.14.0-test1)
+     * con la finestra a y=140 i tre puntini finivano sotto la barra di stato (centro a
+     * y~60 su 4K a 320 dpi: barra alta ~80 dp). In dp, convertiti con la densita' del monitor.
+     */
+    static final int CAPTION_TOP_DP = 80, CAPTION_BOTTOM_DP = 32;
+    static volatile int captionTop = 0, captionBottom = 0;
+
+    /** Area utile per le finestre: {top, bottom} sotto barra di stato e cornice. */
+    static int[] usableArea(int dh) {
+        int top = topInset + captionTop;
+        int bottom = Math.max(top + WindowGeometry.MIN_SIDE, dh - captionBottom);
+        return new int[] { top, bottom };
+    }
 
     /** Ultima finestra visibile di ogni task prima di "a tutto schermo". */
     private static final Map<Integer, int[]> beforeMax = new HashMap<>();
@@ -62,7 +77,8 @@ final class FreeformWindows {
         Rect disp = displayRect(displayId);
         if (disp == null) return;
         refreshInset(displayId);
-        int dw = disp.width(), dh = disp.height(), top = topInset;
+        int[] area = usableArea(disp.height());
+        int dw = disp.width(), top = area[0], dh = area[1];
         float scale = lastScale;
 
         Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(t, "configuration"), "windowConfiguration");
@@ -92,7 +108,7 @@ final class FreeformWindows {
         int[] l = WindowGeometry.logicalFor(visible, scale);
         apply(token, FreeformLaunch.WINDOWING_MODE_FREEFORM, new Rect(l[0], l[1], l[2], l[3]));
         XLog.i("[windows] " + cmd + ": task " + t.taskId + " modo " + mode + " " + cur + " -> "
-                + new Rect(l[0], l[1], l[2], l[3]) + " (display " + dw + "x" + dh + ", barra " + top + ", scala " + scale + ")");
+                + new Rect(l[0], l[1], l[2], l[3]) + " (display " + dw + "x" + disp.height() + ", area " + top + ".." + dh + ", scala " + scale + ")");
     }
 
     private static void apply(Object token, int mode, Rect bounds) {
@@ -149,6 +165,16 @@ final class FreeformWindows {
         }
         if (top >= 0 && top != topInset) XLog.i("[windows] barra di stato del monitor: " + top + " px (" + how + ")");
         if (top >= 0) topInset = top;
+        try {
+            Context ctx = AltTabHooks.systemContext();
+            Display d = ctx.getSystemService(DisplayManager.class).getDisplay(displayId);
+            android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+            if (d != null) d.getMetrics(dm);
+            float density = dm.densityDpi > 0 ? dm.densityDpi / 160f : 2f;
+            int ct = Math.round(CAPTION_TOP_DP * density), cb = Math.round(CAPTION_BOTTOM_DP * density);
+            if (ct != captionTop) XLog.i("[windows] spazio per la cornice: " + ct + " px sopra, " + cb + " sotto (" + dm.densityDpi + " dpi)");
+            captionTop = ct; captionBottom = cb;
+        } catch (Throwable t) { XLog.e("[windows] densita' del monitor non letta", t); }
     }
 
     /** Al collegamento e quando cambiano le impostazioni (thread handler). */

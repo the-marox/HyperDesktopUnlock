@@ -160,7 +160,8 @@ final class FreeformLaunch {
             Rect area = (Rect) XposedHelpers.callMethod(tda, "getBounds");
             if (area != null && !area.isEmpty()) {
                 float scale = 1f;   // vedi hookScale
-                int[] v = WindowGeometry.defaultVisible(area.width(), area.height(), FreeformWindows.topInset);
+                int[] ua = FreeformWindows.usableArea(area.height());
+                int[] v = WindowGeometry.defaultVisible(area.width(), ua[1], ua[0]);
                 int[] l = WindowGeometry.logicalFor(v, scale);
                 b.set(area.left + l[0], area.top + l[1], area.left + l[2], area.top + l[3]);
             }
