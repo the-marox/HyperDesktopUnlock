@@ -1,0 +1,253 @@
+/*
+ * HyperDesktop Unlock
+ * Copyright (c) 2026 Maurizio Laschi (the-marox)
+ * SPDX-License-Identifier: MIT
+ */
+package io.maurizio.hyperdesktop;
+
+import android.app.ActivityManager;
+import android.content.Context;
+import android.graphics.PointF;
+import android.hardware.display.DisplayManager;
+import android.hardware.input.InputManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.SparseArray;
+import android.view.MotionEvent;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+import de.robv.android.xposed.XposedHelpers;
+import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
+
+/**
+ * Opzione sperimentale (1.14.0, spenta di default): cornice delle finestre usabile
+ * sul monitor (SystemUI).
+ *
+ * Su HyperOS 4 la cornice delle finestre libere (tre puntini, barra in alto,
+ * maniglia in basso, bordi) non ha una logica sua: le superfici della cornice sono
+ * solo disegno, e tocchi e clic li interpreta un unico "gesture monitor" di input,
+ * "MultiTaskSwitch", creato da MulWinSwitchEventController.createEventReceiver con
+ * il Context di SystemUI, cioe' SOLO per il display 0 (il telefono). Sul monitor
+ * nessuno ascolta: il clic arriva alla cornice ma non succede niente. Non c'e' alcun
+ * filtro sul mouse: col mouse sullo schermo del telefono la cornice funziona.
+ * (Analisi del codice di Miui-WindowManager-Shell.jar, OS4.0.8.0.XOCEUXM, dic. 2026.)
+ *
+ * Il rimedio fa per il monitor quello che AOSP fa per ogni display
+ * (DesktopModeWindowDecorViewModel, monitor "caption-touch" per display):
+ *  1. quando SystemUI crea la cornice di un task sul monitor, aggiungiamo un
+ *     EventReceiver "MultiTaskSwitch" per quel display nella stessa SparseArray
+ *     (mEventReceiversByDisplay), con lo stesso tipo di oggetto, cosi' gli eventi
+ *     finiscono negli stessi gestori della cornice;
+ *  2. getInputMonitor() e getNewEventFromLast() leggono sempre la chiave 0: li
+ *     facciamo rispondere col monitor del display da cui arriva l'evento in corso;
+ *  3. la ricerca della finestra toccata (findActiveMiuiFreeformTask) scorre i task
+ *     liberi di TUTTI i display: la limitiamo a quelli del display dell'evento.
+ *     Questo corregge anche il difetto opposto visto nelle prove: un dito sullo
+ *     schermo del telefono spostava una finestra del monitor.
+ */
+final class MonitorCaptionInput {
+
+    private static final String PKG = "com.android.wm.shell.multitasking.";
+    private static final String CONTROLLER = PKG + "miuimultiwinswitch.miuiwindowdecor.MulWinSwitchEventController";
+    private static final String VIEW_MODEL = PKG + "miuimultiwinswitch.miuiwindowdecor.MulWinSwitchDecorViewModel";
+    private static final String GESTURES   = PKG + "miuifreeform.MiuiFreeformModeGestureHandler";
+    private static final String REPOSITORY = PKG + "common.taskmanager.MultiTaskingTaskRepository";
+    private static final String MONITOR_NAME = "MultiTaskSwitch";
+
+    private static Class<?> receiverClass;
+    /** Display dell'ultimo evento ricevuto dai monitor della cornice (thread principale della shell). */
+    private static volatile int eventDisplay = 0;
+    /** Display a cui limitare la ricerca della finestra, -1 = nessun filtro (solo durante la ricerca). */
+    private static int filterDisplay = -1;
+    private static Thread filterThread;
+    private static boolean listening;
+    private static int logged;
+
+    static void hook(LoadPackageParam lp) {
+        ClassLoader cl = lp.classLoader;
+        Class<?> ctl = XposedHelpers.findClassIfExists(CONTROLLER, cl);
+        Class<?> vm  = XposedHelpers.findClassIfExists(VIEW_MODEL, cl);
+        receiverClass = XposedHelpers.findClassIfExists(CONTROLLER + "$EventReceiver", cl);
+        if (ctl == null || vm == null || receiverClass == null) {
+            XLog.i("[caption] classi della cornice HyperOS non trovate: opzione non disponibile");
+            Diag.mark("caption", false);
+            return;
+        }
+        int n = 0;
+
+        // 1. un monitor per il display del task, quando nasce la sua cornice
+        n += XposedBridge.hookAllMethods(vm, "createWindowDecoration", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (!active()) return;
+                try {
+                    ActivityManager.RunningTaskInfo t = null;
+                    for (Object a : p.args) if (a instanceof ActivityManager.RunningTaskInfo) { t = (ActivityManager.RunningTaskInfo) a; break; }
+                    if (t == null) return;
+                    int d = XposedHelpers.getIntField(t, "displayId");
+                    if (d <= 0) return;
+                    Context ctx = (Context) XposedHelpers.getObjectField(p.thisObject, "mContext");
+                    Object controller = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, ctl.getClassLoader()), "getInstance");
+                    ensureReceiver(controller, ctx, d);
+                } catch (Throwable t) { if (logged++ < 5) XLog.e("[caption] creazione monitor fallita", t); }
+            }
+        }).size();
+
+        // smontaggio: SystemUI toglie il suo monitor quando non restano cornici
+        n += XposedBridge.hookAllMethods(ctl, "removeEventReceiver", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                try { removeAll(p.thisObject); } catch (Throwable t) { XLog.e("[caption] rimozione monitor fallita", t); }
+            }
+        }).size();
+
+        // 2. display dell'evento in corso
+        n += XposedBridge.hookAllMethods(receiverClass, "onInputEvent", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Object e = p.args.length > 0 ? p.args[0] : null;
+                if (e instanceof MotionEvent) eventDisplay = ((MotionEvent) e).getDisplayId();
+            }
+        }).size();
+        n += XposedBridge.hookAllMethods(ctl, "getInputMonitor", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                Object r = receiverFor(p.thisObject);
+                if (r != null) p.setResult(XposedHelpers.getObjectField(r, "mInputMonitor"));
+            }
+        }).size();
+        n += XposedBridge.hookAllMethods(ctl, "getNewEventFromLast", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                Object r = receiverFor(p.thisObject);
+                if (r == null || p.args.length < 2) return;
+                try {
+                    PointF last = (PointF) XposedHelpers.callMethod(r, "getLastPoint");
+                    long now = SystemClock.uptimeMillis();
+                    MotionEvent ev = MotionEvent.obtain(now, now, (Integer) p.args[0], last.x, last.y, (Integer) p.args[1]);
+                    XposedHelpers.callMethod(ev, "setDisplayId", eventDisplay);
+                    p.setResult(ev);
+                } catch (Throwable t) { if (logged++ < 5) XLog.e("[caption] evento dal monitor fallito", t); }
+            }
+        }).size();
+
+        // 3. ricerca della finestra limitata al display dell'evento
+        Class<?> gh = XposedHelpers.findClassIfExists(GESTURES, cl);
+        Class<?> repo = XposedHelpers.findClassIfExists(REPOSITORY, cl);
+        if (gh != null && repo != null) {
+            n += XposedBridge.hookAllMethods(gh, "findActiveMiuiFreeformTask", new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    if (!active()) return;
+                    filterDisplay = eventDisplay;
+                    filterThread = Thread.currentThread();
+                }
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    filterDisplay = -1;
+                    filterThread = null;
+                }
+            }).size();
+            n += XposedBridge.hookAllMethods(repo, "getFreeformTasksInZOrder", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    int d = filterDisplay;
+                    if (d < 0 || filterThread != Thread.currentThread() || !(p.getResult() instanceof List)) return;
+                    try { p.setResult(onDisplay(p.thisObject, (List<?>) p.getResult(), d)); }
+                    catch (Throwable t) { if (logged++ < 5) XLog.e("[caption] filtro per display fallito", t); }
+                }
+            }).size();
+        }
+        XLog.i("[caption] cornice delle finestre sul monitor: " + n + " hook");
+        Diag.mark("caption", n >= 6);
+    }
+
+    private static boolean active() {
+        return ModuleState.enabled() && Prefs.monitorCaption();
+    }
+
+    /** Il monitor del display dell'evento in corso, se e' uno nostro (display esterno). */
+    private static Object receiverFor(Object controller) {
+        int d = eventDisplay;
+        if (d <= 0) return null;
+        try {
+            SparseArray<?> sa = (SparseArray<?>) XposedHelpers.getObjectField(controller, "mEventReceiversByDisplay");
+            return sa.get(d);
+        } catch (Throwable t) { return null; }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void ensureReceiver(Object controller, Context ctx, int displayId) {
+        SparseArray sa = (SparseArray) XposedHelpers.getObjectField(controller, "mEventReceiversByDisplay");
+        dropRemovedDisplays(sa, ctx);
+        if (sa.indexOfKey(displayId) >= 0) return;
+        InputManager im = ctx.getSystemService(InputManager.class);
+        if (im == null) return;
+        Object mon = XposedHelpers.callMethod(im, "monitorGestureInput", MONITOR_NAME, displayId);
+        if (mon == null) return;
+        Object ch = XposedHelpers.callMethod(mon, "getInputChannel");
+        Looper looper = Looper.myLooper() != null ? Looper.myLooper() : Looper.getMainLooper();
+        Object r = XposedHelpers.newInstance(receiverClass, controller, mon, ch, looper);
+        sa.put(displayId, r);
+        listenForRemovals(ctx, controller, looper);
+        XLog.i("[caption] monitor della cornice creato per il display " + displayId);
+    }
+
+    /** Toglie i monitor dei display esterni che non esistono piu'. */
+    private static void dropRemovedDisplays(SparseArray<?> sa, Context ctx) {
+        DisplayManager dm = ctx.getSystemService(DisplayManager.class);
+        for (int i = sa.size() - 1; i >= 0; i--) {
+            int d = sa.keyAt(i);
+            if (d > 0 && (dm == null || dm.getDisplay(d) == null)) dispose(sa, d);
+        }
+    }
+
+    private static void removeAll(Object controller) {
+        SparseArray<?> sa = (SparseArray<?>) XposedHelpers.getObjectField(controller, "mEventReceiversByDisplay");
+        for (int i = sa.size() - 1; i >= 0; i--) {
+            int d = sa.keyAt(i);
+            if (d > 0) dispose(sa, d);
+        }
+    }
+
+    private static void dispose(SparseArray<?> sa, int displayId) {
+        Object r = sa.get(displayId);
+        sa.remove(displayId);
+        if (r != null) {
+            try { XposedHelpers.callMethod(r, "dispose"); } catch (Throwable ignored) {}
+            XLog.i("[caption] monitor della cornice rimosso per il display " + displayId);
+        }
+    }
+
+    private static void listenForRemovals(Context ctx, final Object controller, Looper looper) {
+        if (listening) return;
+        DisplayManager dm = ctx.getSystemService(DisplayManager.class);
+        if (dm == null) return;
+        dm.registerDisplayListener(new DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int id) {}
+            @Override public void onDisplayChanged(int id) {}
+            @Override public void onDisplayRemoved(int id) {
+                if (id <= 0) return;
+                try {
+                    SparseArray<?> sa = (SparseArray<?>) XposedHelpers.getObjectField(controller, "mEventReceiversByDisplay");
+                    dispose(sa, id);
+                } catch (Throwable t) { XLog.e("[caption] rimozione monitor fallita", t); }
+            }
+        }, new Handler(looper));
+        listening = true;
+    }
+
+    /** I task della lista che stanno sul display indicato (quelli sconosciuti restano). */
+    private static List<Object> onDisplay(Object repo, List<?> ids, int displayId) {
+        List<Object> out = new ArrayList<>(ids.size());
+        for (Object id : ids) {
+            int d = displayId;
+            try {
+                Object info = XposedHelpers.callMethod(repo, "getMiuiFreeformTaskInfo", (Integer) id);
+                Object ti = info != null ? XposedHelpers.callMethod(info, "getTaskInfo") : null;
+                if (ti != null) d = XposedHelpers.getIntField(ti, "displayId");
+            } catch (Throwable ignored) {}
+            if (d == displayId) out.add(id);
+        }
+        return out;
+    }
+
+    private MonitorCaptionInput() {}
+}

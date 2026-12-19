@@ -109,5 +109,7 @@
     <string name="tile_no_monitor">无显示器</string>
     <string name="tile_not_active">模块未启用</string>
     <string name="freeform_launch_title">在显示器上以窗口打开应用（实验性）</string>
-    <string name="freeform_launch_summary">在显示器上打开的应用以浮动窗口启动，而不是全屏。显示器上 HyperOS 的窗口边框（三个点、把手、边缘）暂时不响应鼠标：请用 Win+方向键 摆放窗口。对开启后打开的应用生效。</string>
+    <string name="freeform_launch_summary">在显示器上打开的应用以浮动窗口启动而不是全屏，并保持完整大小（HyperOS 会缩小到 70%）。用 Win+方向键 摆放窗口。对开启后打开的应用生效。</string>
+    <string name="monitor_caption_title">显示器上的窗口边框可用鼠标操作（实验性）</string>
+    <string name="monitor_caption_summary">让显示器上 HyperOS 的窗口边框响应操作：三个点菜单、拖动顶部栏、底部把手、从边缘调整大小。HyperOS 只在手机屏幕上监听边框；此选项为显示器添加同样的监听。会修改 SystemUI：如有问题，请关闭并重新连接显示器。</string>
 </resources>

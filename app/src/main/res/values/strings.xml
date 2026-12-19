@@ -116,5 +116,7 @@
     <string name="tile_no_monitor">No monitor</string>
     <string name="tile_not_active">Module not active</string>
     <string name="freeform_launch_title">Open apps in a window on the monitor (experimental)</string>
-    <string name="freeform_launch_summary">Apps you open on the monitor start in a floating window instead of full screen. HyperOS\'s window frame (three dots, handle, edges) does not react to the mouse on the monitor yet: use Win+Arrow to place windows. Applies to apps opened after you turn it on.</string>
+    <string name="freeform_launch_summary">Apps you open on the monitor start in a floating window instead of full screen, at full size (HyperOS would shrink them to 70%). Win+Arrow places windows. Applies to apps opened after you turn it on.</string>
+    <string name="monitor_caption_title">Window frame works with the mouse on the monitor (experimental)</string>
+    <string name="monitor_caption_summary">Makes HyperOS\'s window frame on the monitor respond: three dots menu, drag by the top bar, bottom handle, resize from the edges. HyperOS only listens to the frame on the phone screen; this adds the same listener for the monitor. Changes SystemUI: if something goes wrong, turn it off and reconnect the monitor.</string>
 </resources>

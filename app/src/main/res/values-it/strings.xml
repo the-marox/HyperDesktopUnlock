@@ -105,5 +105,7 @@
     <string name="tile_no_monitor">Nessun monitor</string>
     <string name="tile_not_active">Modulo non attivo</string>
     <string name="freeform_launch_title">Apri le app in finestra sul monitor (sperimentale)</string>
-    <string name="freeform_launch_summary">Le app aperte sul monitor partono in una finestra mobile invece che a schermo intero. La cornice di HyperOS (tre puntini, maniglia, bordi) sul monitor non risponde ancora al mouse: per sistemare le finestre usa Win+frecce. Vale per le app aperte dopo averlo attivato.</string>
+    <string name="freeform_launch_summary">Le app aperte sul monitor partono in una finestra mobile invece che a schermo intero, a grandezza piena (HyperOS le ridurrebbe al 70%). Con Win+frecce sistemi le finestre. Vale per le app aperte dopo averlo attivato.</string>
+    <string name="monitor_caption_title">Cornice delle finestre col mouse sul monitor (sperimentale)</string>
+    <string name="monitor_caption_summary">Fa rispondere la cornice delle finestre di HyperOS sul monitor: menu dei tre puntini, trascinamento dalla barra in alto, maniglia in basso, ridimensionamento dai bordi. HyperOS ascolta la cornice solo sullo schermo del telefono; questa opzione aggiunge lo stesso ascolto per il monitor. Interviene su SystemUI: se qualcosa non va, spegnila e ricollega il monitor.</string>
 </resources>

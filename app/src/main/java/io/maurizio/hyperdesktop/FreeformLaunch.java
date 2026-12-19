@@ -67,6 +67,61 @@ final class FreeformLaunch {
         }
         XLog.i("[freeform] app in finestra sul monitor: " + n + " hook su LaunchParamsController.calculate");
         Diag.mark("freeform", n > 0);
+        hookScale(lp.classLoader);
+    }
+
+    /**
+     * Scala 1 per le finestre libere sul monitor.
+     *
+     * HyperOS disegna ogni finestra libera ridotta (MiuiFreeFormActivityStack.mFreeFormScale,
+     * 0.7 sullo Xiaomi 15): la scala iniziale la calcola MiuiMultiWindowUtils.getOriFreeformScale
+     * con le misure dello schermo del TELEFONO anche per i task sul monitor, dove una
+     * finestra al 70% e' solo piu' piccola. La scala iniziale si imposta nel costruttore
+     * dello stack (setFreeformScale): li' la portiamo a 1 se il task sta sul monitor o se
+     * e' l'app che abbiamo appena aperto in finestra sul monitor (il task puo' non essere
+     * ancora sul display). I cambi successivi (ridimensionamento di HyperOS) non si toccano.
+     */
+    private static void hookScale(ClassLoader cl) {
+        Class<?> st = XposedHelpers.findClassIfExists("com.android.server.wm.MiuiFreeFormActivityStack", cl);
+        if (st == null) { XLog.i("[freeform] MiuiFreeFormActivityStack non trovata: scala di HyperOS invariata"); return; }
+        int n = XposedBridge.hookAllConstructors(st, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) { constructing.set(Boolean.TRUE); }
+            @Override protected void afterHookedMethod(MethodHookParam p) { constructing.remove(); }
+        }).size();
+        n += XposedBridge.hookAllMethods(st, "setFreeformScale", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (constructing.get() == null || p.args.length != 1 || !(p.args[0] instanceof Float)) return;
+                if ((Float) p.args[0] == 1f || !newOnMonitor(p.thisObject)) return;
+                XLog.i("[freeform] scala iniziale " + p.args[0] + " -> 1 sul monitor");
+                p.args[0] = 1f;
+            }
+        }).size();
+        XLog.i("[freeform] scala 1 sul monitor: " + n + " hook");
+        Diag.mark("freeform-scale", n >= 2);
+    }
+
+    private static final ThreadLocal<Boolean> constructing = new ThreadLocal<>();
+    /** Ultima app aperta in finestra sul monitor da adjust() e quando. */
+    private static volatile String lastPkg;
+    private static volatile long lastAt;
+
+    /** Lo stack nuovo e' di un task destinato al monitor? (lock del WindowManager: solo campi) */
+    private static boolean newOnMonitor(Object stack) {
+        int ext = ExternalDisplayGate.externalId;
+        if (ext <= 0 || !ExternalDisplayGate.present || !ModuleState.enabled()) return false;
+        try {
+            Object task = XposedHelpers.getObjectField(stack, "mTask");
+            if (task == null) return false;
+            int d = displayIdOf(task);
+            if (d == ext) return true;
+            if (d > 0 || d == 0) return false;
+            // task non ancora su un display: e' quello che abbiamo appena mandato sul monitor?
+            String pkg = lastPkg;
+            if (pkg == null || android.os.SystemClock.uptimeMillis() - lastAt > 3000) return false;
+            Object real = XposedHelpers.getObjectField(task, "realActivity");
+            return real instanceof android.content.ComponentName
+                    && pkg.equals(((android.content.ComponentName) real).getPackageName());
+        } catch (Throwable t) { return false; }
     }
 
     /** args di calculate(Task, WindowLayout, ActivityRecord, ActivityRecord, ActivityOptions, Request, int, LaunchParams). */
@@ -97,11 +152,14 @@ final class FreeformLaunch {
         if (pkg == null || pkg.equals(dockPkg)) return;
 
         XposedHelpers.setIntField(result, "mWindowingMode", WINDOWING_MODE_FREEFORM);
+        try { XposedHelpers.setFloatField(result, "mFreeFormScale", 1f); } catch (Throwable ignored) {}   // HyperOS
+        lastPkg = pkg;
+        lastAt = android.os.SystemClock.uptimeMillis();
         Rect b = (Rect) XposedHelpers.getObjectField(result, "mBounds");
         if (b != null && b.isEmpty()) {
             Rect area = (Rect) XposedHelpers.callMethod(tda, "getBounds");
             if (area != null && !area.isEmpty()) {
-                float scale = FreeformWindows.lastScale;
+                float scale = 1f;   // vedi hookScale
                 int[] v = WindowGeometry.defaultVisible(area.width(), area.height(), FreeformWindows.topInset);
                 int[] l = WindowGeometry.logicalFor(v, scale);
                 b.set(area.left + l[0], area.top + l[1], area.left + l[2], area.top + l[3]);

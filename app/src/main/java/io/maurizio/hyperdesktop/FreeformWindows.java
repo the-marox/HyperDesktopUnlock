@@ -41,8 +41,8 @@ final class FreeformWindows {
     enum Cmd { SNAP_LEFT, SNAP_RIGHT, MAXIMIZE, RESTORE }
 
     /**
-     * Scala con cui HyperOS disegna le finestre libere (vedi WindowGeometry). 1 finche'
-     * non la si legge dal sistema; usata anche da FreeformLaunch per la finestra iniziale.
+     * Scala con cui HyperOS disegna le finestre libere (vedi WindowGeometry). Sul
+     * monitor FreeformLaunch.hookScale la porta a 1.
      */
     static volatile float lastScale = 1f;
     /** Altezza della barra di stato del monitor, in pixel (0 se sconosciuta). */
