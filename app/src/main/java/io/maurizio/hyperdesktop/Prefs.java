@@ -38,6 +38,8 @@ final class Prefs {
     static final String ACTION_COMMAND   = PKG + ".COMMAND";
     static final String EXTRA_CMD        = "cmd";
     static final String EXTRA_DIAG       = "diag";
+    /** system_server -> SystemUI: metti una finestra libera a un rettangolo (FreeformWindowsUi). */
+    static final String ACTION_WINDOW    = PKG + ".WINDOW";
 
     /** Interruttore generale (ModuleState): spento = gli hook non intervengono. */
     static final String K_ENABLED        = "module_enabled";

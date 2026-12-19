@@ -43,6 +43,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 safe("dialog",        () -> ConnectDialogHooks.hook(lp));
                 safe("auto-launch",   () -> LauncherHooks.hook(lp));
                 safe("caption",       () -> MonitorCaptionInput.hook(lp));
+                safe("windows-ui",    () -> FreeformWindowsUi.hook(lp));
                 safe("mirror-trace",  () -> SettingsGuardHooks.traceSystemUi(lp));
                 safe("report",        () -> ModuleControl.hookSystemUi(lp));
                 Prefs.warmUp();

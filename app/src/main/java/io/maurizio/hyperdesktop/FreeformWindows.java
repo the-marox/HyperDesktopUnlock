@@ -6,7 +6,9 @@
 package io.maurizio.hyperdesktop;
 
 import android.app.ActivityManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Insets;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
@@ -34,8 +36,10 @@ import de.robv.android.xposed.XposedHelpers;
  *   RESTORE                  agganciata o ingrandita: torna com'era; altrimenti al
  *                            centro; da tutto schermo torna in finestra
  *
- * Si applicano con una WindowContainerTransaction (setWindowingMode + setBounds),
- * la stessa operazione che usa SystemUI quando la finestra si trascina col dito.
+ * I limiti di una finestra libera li applica la shell di SystemUI (FreeformWindowsUi,
+ * col percorso di HyperOS, cosi' cornice e ritaglio seguono); da tutto schermo a
+ * finestra si passa da startActivityFromRecents. Se SystemUI non risponde, una
+ * WindowContainerTransaction dal system_server come nelle prime prove.
  * Le chiamano le scorciatoie da tastiera (DesktopShortcuts: Win+frecce).
  */
 final class FreeformWindows {
@@ -125,9 +129,7 @@ final class FreeformWindows {
         String what = "[windows] " + cmd + ": task " + t.taskId + " modo " + mode + " " + cur + " -> " + bounds
                 + " (display " + dw + "x" + disp.height() + ", area " + top + ".." + dh + ", scala " + scale + ")";
         if (free) {
-            setTaskScale(t.taskId, 1f); // prima: SystemUI riceve gia' la scala giusta con i nuovi limiti
-            apply(token, -1, bounds);
-            XLog.i(what);
+            viaShell(t.taskId, token, displayId, bounds, what);
         } else {
             toWindow(t.taskId, token, displayId, bounds, what);
         }
@@ -152,14 +154,13 @@ final class FreeformWindows {
                     XposedHelpers.findClass("android.app.ActivityTaskManager", null), "getService");
             Object r = XposedHelpers.callMethod(atm, "startActivityFromRecents", taskId, o.toBundle());
             XLog.i(what + " [da recenti, esito " + r + "]");
+            final int display = displayId;
             AltTabHooks.handler().postDelayed(new Runnable() {
                 @Override public void run() {
-                    try {
-                        setTaskScale(taskId, 1f);
-                        apply(token, -1, bounds);
-                    } catch (Throwable e) { XLog.e("[windows] limiti dopo il passaggio a finestra non applicati", e); }
+                    try { viaShell(taskId, token, display, bounds, "[windows] limiti dopo il passaggio a finestra: " + bounds); }
+                    catch (Throwable e) { XLog.e("[windows] limiti dopo il passaggio a finestra non applicati", e); }
                 }
-            }, 400);
+            }, 600);
         } catch (Throwable e) {
             XLog.e("[windows] passaggio a finestra da recenti fallito, uso la transazione", e);
             apply(token, FreeformLaunch.WINDOWING_MODE_FREEFORM, bounds);
@@ -215,6 +216,39 @@ final class FreeformWindows {
 
     private static Object wms() {
         return XposedHelpers.callStaticMethod(XposedHelpers.findClass("android.os.ServiceManager", null), "getService", "window");
+    }
+
+    /**
+     * Limiti di una finestra libera: li applica la shell di SystemUI (FreeformWindowsUi),
+     * cosi' leash e cornice seguono. Se la shell non risponde col risultato DONE, la
+     * transazione dal system_server come prima.
+     */
+    private static void viaShell(final int taskId, final Object token, int displayId, final Rect bounds, final String what) {
+        Context ctx = AltTabHooks.systemContext();
+        if (ctx == null) { direct(taskId, token, bounds, what + " [diretto]"); return; }
+        Intent i = new Intent(Prefs.ACTION_WINDOW).setPackage("com.android.systemui")
+                .putExtra(FreeformWindowsUi.EXTRA_TASK, taskId)
+                .putExtra(FreeformWindowsUi.EXTRA_DISPLAY, displayId)
+                .putExtra(FreeformWindowsUi.EXTRA_BOUNDS, new Rect(bounds));
+        try {
+            ctx.sendOrderedBroadcastAsUser(i, android.os.Process.myUserHandle(), null, new BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent r) {
+                    if (getResultCode() == FreeformWindowsUi.RESULT_DONE) XLog.i(what + " [shell]");
+                    else direct(taskId, token, bounds, what + " [diretto: la shell non l'ha preso]");
+                }
+            }, AltTabHooks.handler(), 0, null, null);
+        } catch (Throwable e) {
+            XLog.e("[windows] comando alla shell non inviato", e);
+            direct(taskId, token, bounds, what + " [diretto]");
+        }
+    }
+
+    private static void direct(int taskId, Object token, Rect bounds, String what) {
+        try {
+            setTaskScale(taskId, 1f);
+            apply(token, -1, bounds);
+            XLog.i(what);
+        } catch (Throwable e) { XLog.e("[windows] limiti non applicati", e); }
     }
 
     /** mode < 0: lascia il modo com'e' (solo limiti). */

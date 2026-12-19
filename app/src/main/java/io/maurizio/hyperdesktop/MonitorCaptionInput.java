@@ -285,11 +285,32 @@ final class MonitorCaptionInput {
         return 1;
     }
 
+    private static volatile int forcedDisplay = -1;
+    private static volatile long forcedUntil;
+
+    /**
+     * Misure del display indicato per i prossimi MONITOR_GESTURE_MS, qualunque sia
+     * l'ultimo evento: per i comandi delle finestre (FreeformWindowsUi), che spostano una
+     * finestra del monitor senza gesti.
+     */
+    static void forceMonitorMeasures(int displayId) {
+        if (displayId <= 0) return;
+        forcedDisplay = displayId;
+        forcedUntil = SystemClock.uptimeMillis() + MONITOR_GESTURE_MS;
+    }
+
     /** Il DisplayLayout del monitor se il gesto in corso arriva dal monitor, altrimenti null. */
     private static Object monitorLayout() {
-        int d = eventDisplay;
-        if (d <= 0 || !active() || phoneMeasures.get()[0] > 0) return null;
-        if (SystemClock.uptimeMillis() - monitorEventAt > MONITOR_GESTURE_MS) return null;
+        if (phoneMeasures.get()[0] > 0) return null;
+        long now = SystemClock.uptimeMillis();
+        int d;
+        if (forcedDisplay > 0 && now < forcedUntil && ModuleState.enabled()) {
+            d = forcedDisplay;
+        } else {
+            d = eventDisplay;
+            if (d <= 0 || !active()) return null;
+            if (now - monitorEventAt > MONITOR_GESTURE_MS) return null;
+        }
         Object di = displayInfo;
         if (di == null) return null;
         Object layout = null;
