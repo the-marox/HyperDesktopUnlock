@@ -12,6 +12,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.view.Display;
+import android.view.SurfaceControl;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
@@ -47,7 +53,10 @@ final class FreeformWindowsUi {
     /** Tipo di animazione di HyperOS per portare la finestra a un rettangolo (applyFreeformAvoidAnimation). */
     private static final int ANIM_TO_BOUNDS = 12;
 
+    private static final String CLICKS = "com.android.wm.shell.multitasking.miuimultiwinswitch.miuiwindowdecor.handlemenu.MiuiCaptionClickListener";
+
     private static ClassLoader cl;
+    private static Context appContext;
     private static boolean registered;
     private static int logged;
 
@@ -63,6 +72,7 @@ final class FreeformWindowsUi {
                 if (registered) return;
                 try {
                     Context ctx = (Context) p.args[0];
+                    appContext = ctx;
                     ctx.registerReceiver(RECEIVER, new IntentFilter(Prefs.ACTION_WINDOW),
                             Prefs.PERMISSION_APPLY, null, Context.RECEIVER_EXPORTED);
                     registered = true;
@@ -70,6 +80,70 @@ final class FreeformWindowsUi {
                 } catch (Throwable t) { XLog.e("[windows] registrazione in SystemUI fallita", t); }
             }
         });
+        hookSplitButtons();
+    }
+
+    /**
+     * Pulsanti "schermo diviso" (sopra/sotto) del menu dei tre puntini: su una finestra
+     * libera del monitor HyperOS la mette nello schermo diviso del TELEFONO (geometria
+     * del display 0), quindi finiva troppo in alto o in basso. Sul monitor diventano la
+     * meta' sinistra / destra, come Win+frecce. (MiuiCaptionClickListener.onClick ->
+     * handleSplitLeftOrTopClicked / handleSplitRightOrBottomClicked(View, MiuiDecorationController).)
+     */
+    private static void hookSplitButtons() {
+        Class<?> clicks = XposedHelpers.findClassIfExists(CLICKS, cl);
+        if (clicks == null) { XLog.i("[windows] pulsanti dello schermo diviso non trovati"); return; }
+        int n = 0;
+        n += de.robv.android.xposed.XposedBridge.hookAllMethods(clicks, "handleSplitLeftOrTopClicked", splitHook(true)).size();
+        n += de.robv.android.xposed.XposedBridge.hookAllMethods(clicks, "handleSplitRightOrBottomClicked", splitHook(false)).size();
+        XLog.i("[windows] pulsanti dello schermo diviso sul monitor: " + n + " hook");
+    }
+
+    private static XC_MethodHook splitHook(final boolean left) {
+        return new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!ModuleState.enabled() || p.args.length < 2 || p.args[1] == null) return;
+                try {
+                    Object dc = p.args[1];
+                    Object ti = XposedHelpers.getObjectField(dc, "mRunningTaskInfo");
+                    int d = XposedHelpers.getIntField(ti, "displayId");
+                    if (d <= 0) return;
+                    Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(ti, "configuration"), "windowConfiguration");
+                    if ((Integer) XposedHelpers.callMethod(wc, "getWindowingMode") != FreeformLaunch.WINDOWING_MODE_FREEFORM) return;
+                    int taskId = XposedHelpers.getIntField(ti, "taskId");
+                    int[] area = usableArea(d);
+                    if (area == null) return;
+                    int[] v = WindowGeometry.half(left, area[0], area[2], area[1]);
+                    Object shell = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, cl), "getInstance");
+                    if (!toBounds(shell, taskId, d, new Rect(v[0], v[1], v[2], v[3]))) return;
+                    closeMenu(dc);
+                    p.setResult(null);
+                } catch (Throwable t) { if (logged++ < 5) XLog.e("[windows] pulsante dello schermo diviso sul monitor fallito", t); }
+            }
+        };
+    }
+
+    private static void closeMenu(Object dc) {
+        try { XposedHelpers.callMethod(dc, "closeHandleMenu", true, false); return; } catch (Throwable ignored) {}
+        try { XposedHelpers.callMethod(dc, "closeHandleMenu"); } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Area per le finestre sul display, come FreeformWindows.usableArea nel system_server:
+     * {larghezza, alto, basso}, sotto la barra di stato e lo spazio della cornice di HyperOS.
+     */
+    private static int[] usableArea(int displayId) {
+        if (appContext == null) return null;
+        DisplayManager dm = appContext.getSystemService(DisplayManager.class);
+        Display disp = dm != null ? dm.getDisplay(displayId) : null;
+        if (disp == null) return null;
+        DisplayMetrics m = new DisplayMetrics();
+        disp.getRealMetrics(m);
+        float dp = m.densityDpi / 160f;
+        int bar = MonitorCaptionInput.statusBarHeight(displayId);
+        int top = bar + Math.round(FreeformWindows.CAPTION_TOP_DP * dp);
+        int bottom = Math.max(top + WindowGeometry.MIN_SIDE, m.heightPixels - Math.round(FreeformWindows.CAPTION_BOTTOM_DP * dp));
+        return new int[] { m.widthPixels, top, bottom };
     }
 
     private static final BroadcastReceiver RECEIVER = new BroadcastReceiver() {
@@ -132,8 +206,29 @@ final class FreeformWindowsUi {
         MonitorCaptionInput.forceMonitorMeasures(displayId);
         Object anim = XposedHelpers.callMethod(shell, "getMiuiFreeformModeAnimation");
         XposedHelpers.callMethod(anim, "startAnim", info, new Rect(bounds), 1f, 1f, ANIM_TO_BOUNDS);
+        // L'animazione 12 di HyperOS sposta la finestra ma non tocca il ritaglio della leash
+        // (nata per spostare finestre della stessa misura) e il WindowManager non lo rifa'
+        // fuori da una sync: la finestra restava larga com'era (1200 nel test 6) e l'app,
+        // gia' impaginata ai nuovi limiti, usciva tagliata. Ritaglio alla misura logica nuova,
+        // come fa HyperOS nella rotazione; di nuovo a fine animazione.
+        final Object leash = XposedHelpers.callMethod(info, "getLeash");
+        final int w = bounds.width(), h = bounds.height();
+        crop(leash, w, h);
+        Looper looper = Looper.myLooper();
+        if (looper != null) new Handler(looper).postDelayed(new Runnable() {
+            @Override public void run() { crop(leash, w, h); }
+        }, 450);
         XLog.i("[windows] shell: task " + taskId + " -> " + bounds + " (scala " + scale + " -> 1)");
         return true;
+    }
+
+    private static void crop(Object leash, int w, int h) {
+        if (!(leash instanceof SurfaceControl) || !((SurfaceControl) leash).isValid()) return;
+        try {
+            SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+            t.setCrop((SurfaceControl) leash, new Rect(0, 0, w, h));
+            t.apply();
+        } catch (Throwable e) { if (logged++ < 5) XLog.e("[windows] ritaglio della finestra fallito", e); }
     }
 
     /** Scala di HyperOS della finestra per la shell; NaN se sconosciuta (si rimanda 1). */

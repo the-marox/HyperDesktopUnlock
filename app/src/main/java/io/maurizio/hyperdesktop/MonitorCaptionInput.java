@@ -335,6 +335,18 @@ final class MonitorCaptionInput {
     }
     private static boolean loggedLayout;
 
+    /** Altezza della barra di stato sul display, dal DisplayLayout della shell (0 se sconosciuta). */
+    static int statusBarHeight(int displayId) {
+        Object di = displayInfo;
+        if (di == null) return 0;
+        try {
+            Object layout = XposedHelpers.callMethod(di, "getCorrectDisplayLayout", displayId);
+            if (layout == XposedHelpers.getStaticObjectField(di.getClass(), "mDisplayLayout")) return 0;
+            Object r = XposedHelpers.callMethod(layout, "stableInsets");
+            return r instanceof android.graphics.Rect ? Math.max(0, ((android.graphics.Rect) r).top) : 0;
+        } catch (Throwable t) { return 0; }
+    }
+
     /** MultiTaskingHotAreaController: il pacchetto non e' noto, lo cerchiamo dai campi delle classi vicine. */
     private static Class<?> findHotAreaController(ClassLoader cl) {
         String simple = "MultiTaskingHotAreaController";
