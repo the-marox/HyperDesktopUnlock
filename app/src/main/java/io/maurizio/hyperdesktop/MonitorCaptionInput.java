@@ -62,6 +62,16 @@ final class MonitorCaptionInput {
     private static Class<?> receiverClass;
     /** Display dell'ultimo evento ricevuto dai monitor della cornice (thread principale della shell). */
     private static volatile int eventDisplay = 0;
+    /** Ora (uptime) dell'ultimo evento arrivato da un display esterno. */
+    private static volatile long monitorEventAt;
+    /** Istanza di MultiTaskingDisplayInfo della shell (per le misure dei display esterni). */
+    private static volatile Object displayInfo;
+    /** Profondita' delle chiamate in cui le misure restano quelle del telefono (aree calde). */
+    private static final ThreadLocal<int[]> phoneMeasures = new ThreadLocal<int[]>() {
+        @Override protected int[] initialValue() { return new int[1]; }
+    };
+    /** Le misure del monitor valgono fino a questo tempo dall'ultimo evento sul monitor. */
+    private static final long MONITOR_GESTURE_MS = 1500;
     /** Display a cui limitare la ricerca della finestra, -1 = nessun filtro (solo durante la ricerca). */
     private static int filterDisplay = -1;
     private static Thread filterThread;
@@ -109,7 +119,11 @@ final class MonitorCaptionInput {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 Object e = p.args.length > 0 ? p.args[0] : null;
                 if (e instanceof MotionEvent) {
-                    try { eventDisplay = (Integer) XposedHelpers.callMethod(e, "getDisplayId"); } catch (Throwable ignored) {}
+                    try {
+                        int d = (Integer) XposedHelpers.callMethod(e, "getDisplayId");
+                        eventDisplay = d;
+                        if (d > 0) monitorEventAt = SystemClock.uptimeMillis();
+                    } catch (Throwable ignored) {}
                 }
             }
         }).size();
@@ -173,8 +187,155 @@ final class MonitorCaptionInput {
                 }
             }).size();
         }
+        // 5. misure del monitor durante i gesti sul monitor (vedi monitorMeasures)
+        n += monitorMeasures(cl);
         XLog.i("[caption] cornice delle finestre sul monitor: " + n + " hook");
         Diag.mark("caption", n >= 6);
+    }
+
+    private static final String DISPLAY_INFO = PKG + "common.MultiTaskingDisplayInfo";
+
+    /**
+     * HyperOS calcola i limiti delle finestre libere (dove puo' finire una finestra
+     * lasciata dopo uno spostamento, la larghezza massima nel ridimensionamento, il
+     * tutto schermo dalla maniglia, il lato per la finestrella) con i metodi statici di
+     * MultiTaskingDisplayInfo, che leggono un solo DisplayLayout statico aggiornato
+     * SOLO per il display 0 (updateDisplayLayout). Sul monitor quindi ogni finestra
+     * lasciata veniva rimessa "dentro lo schermo" del telefono: tornava a x=340, nella
+     * parte sinistra (log del test 2: Rect(1826,641-3026,2561) -> Rect(340,488-1540,2408)).
+     *
+     * Mentre il gesto in corso arriva dal monitor, quei metodi rispondono con il
+     * DisplayLayout del monitor, preso dalla stessa classe (getCorrectDisplayLayout,
+     * che HyperOS ha gia' ma non usa qui). Le aree calde (trascinamento ai bordi per lo
+     * schermo diviso) restano con le misure del telefono, come prima: su un display
+     * esterno non sappiamo cosa farebbero.
+     */
+    private static int monitorMeasures(ClassLoader cl) {
+        final Class<?> info = XposedHelpers.findClassIfExists(DISPLAY_INFO, cl);
+        if (info == null) {
+            XLog.i("[caption] MultiTaskingDisplayInfo non trovata: i limiti delle finestre restano del telefono");
+            return 0;
+        }
+        int n = XposedBridge.hookAllConstructors(info, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) { displayInfo = p.thisObject; }
+        }).size();
+        n += hookStatic(info, "getDisplayWidth", new MonitorValue() {
+            @Override Object value(Object layout, Object[] args) { return XposedHelpers.callMethod(layout, "width"); }
+        });
+        n += hookStatic(info, "getDisplayHeight", new MonitorValue() {
+            @Override Object value(Object layout, Object[] args) { return XposedHelpers.callMethod(layout, "height"); }
+        });
+        n += hookStatic(info, "getDisplayLayout", new MonitorValue() {
+            @Override Object value(Object layout, Object[] args) {
+                try { return XposedHelpers.newInstance(layout.getClass(), layout); } // copia: nessuno tocca quella vera
+                catch (Throwable t) { return null; }
+            }
+        });
+        MonitorValue movable = new MonitorValue() {
+            @Override Object value(Object layout, Object[] args) {
+                return XposedHelpers.callStaticMethod(info, "getMovableBounds", args[0], layout);
+            }
+        };
+        n += hookStatic(info, "getMovableBounds", movable, Context.class);
+        n += hookStatic(info, "getPinMovableBounds", movable, Context.class);
+
+        // aree calde: misure del telefono come prima
+        Class<?> hot = findHotAreaController(cl);
+        if (hot != null) {
+            XC_MethodHook phone = new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) { phoneMeasures.get()[0]++; }
+                @Override protected void afterHookedMethod(MethodHookParam p) { phoneMeasures.get()[0]--; }
+            };
+            int h = 0;
+            for (java.lang.reflect.Method m : hot.getDeclaredMethods()) {
+                if (java.lang.reflect.Modifier.isAbstract(m.getModifiers())) continue;
+                try { XposedBridge.hookMethod(m, phone); h++; } catch (Throwable ignored) {}
+            }
+            XLog.i("[caption] aree calde " + hot.getName() + ": " + h + " metodi con le misure del telefono");
+        } else {
+            XLog.i("[caption] aree calde non trovate: useranno le misure del monitor");
+        }
+        XLog.i("[caption] limiti delle finestre col monitor: " + n + " hook");
+        return n;
+    }
+
+    /** Valore calcolato sul DisplayLayout del monitor; null = lascia rispondere HyperOS. */
+    private abstract static class MonitorValue {
+        abstract Object value(Object layout, Object[] args);
+    }
+
+    private static int hookStatic(Class<?> cls, String name, final MonitorValue v, Class<?>... params) {
+        java.lang.reflect.Method m = XposedHelpers.findMethodExactIfExists(cls, name, (Object[]) params);
+        if (m == null) {
+            XLog.i("[caption] " + name + " non trovato");
+            return 0;
+        }
+        XposedBridge.hookMethod(m, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                Object layout = monitorLayout();
+                if (layout == null) return;
+                try {
+                    Object r = v.value(layout, p.args);
+                    if (r != null) p.setResult(r);
+                } catch (Throwable t) { if (logged++ < 5) XLog.e("[caption] misure del monitor fallite (" + name + ")", t); }
+            }
+        });
+        return 1;
+    }
+
+    /** Il DisplayLayout del monitor se il gesto in corso arriva dal monitor, altrimenti null. */
+    private static Object monitorLayout() {
+        int d = eventDisplay;
+        if (d <= 0 || !active() || phoneMeasures.get()[0] > 0) return null;
+        if (SystemClock.uptimeMillis() - monitorEventAt > MONITOR_GESTURE_MS) return null;
+        Object di = displayInfo;
+        if (di == null) return null;
+        Object layout = null;
+        try { layout = XposedHelpers.callMethod(di, "getCorrectDisplayLayout", d); }
+        catch (Throwable t) {
+            try { layout = XposedHelpers.callMethod(XposedHelpers.getObjectField(di, "mDisplayController"), "getDisplayLayout", d); }
+            catch (Throwable ignored) {}
+        }
+        if (layout == null) return null;
+        try {
+            // getCorrectDisplayLayout ripiega sul layout del telefono se non conosce il display
+            if (layout == XposedHelpers.getStaticObjectField(di.getClass(), "mDisplayLayout")) return null;
+        } catch (Throwable ignored) {}
+        if (!loggedLayout) {
+            loggedLayout = true;
+            try {
+                XLog.i("[caption] limiti delle finestre: misure del display " + d + " "
+                        + XposedHelpers.callMethod(layout, "width") + "x" + XposedHelpers.callMethod(layout, "height"));
+            } catch (Throwable ignored) {}
+        }
+        return layout;
+    }
+    private static boolean loggedLayout;
+
+    /** MultiTaskingHotAreaController: il pacchetto non e' noto, lo cerchiamo dai campi delle classi vicine. */
+    private static Class<?> findHotAreaController(ClassLoader cl) {
+        String simple = "MultiTaskingHotAreaController";
+        String[] guesses = {
+                PKG + "common." + simple, PKG + "common.hotarea." + simple, PKG + "hotarea." + simple,
+                PKG + "common.hotarea.controller." + simple, PKG + "miuifreeform." + simple,
+        };
+        for (String g : guesses) {
+            Class<?> c = XposedHelpers.findClassIfExists(g, cl);
+            if (c != null) return c;
+        }
+        String[] owners = {
+                PKG + "miuifreeform.MiuiFreeformModeMoveHandler", PKG + "miuifreeform.MiuiFreeformModeGestureHandler",
+                PKG + "miuifreeform.MiuiFreeformModeController", PKG + "miuifreeform.MiuiFreeformModeResizeHandler",
+        };
+        for (String o : owners) {
+            Class<?> c = XposedHelpers.findClassIfExists(o, cl);
+            for (; c != null && c != Object.class; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (f.getType().getSimpleName().equals(simple)) return f.getType();
+                }
+            }
+        }
+        return null;
     }
 
     private static boolean active() {
