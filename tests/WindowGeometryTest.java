@@ -38,6 +38,11 @@ public final class WindowGeometryTest {
         // halves below a 140 px status bar
         eq(new int[] {0, 140, 1920, 2160}, WindowGeometry.half(true, 3840, 2160, 140));
         eq(new int[] {1920, 140, 3840, 2160}, WindowGeometry.half(false, 3840, 2160, 140));
+        // maximized window: the whole usable area below the status bar
+        eq(new int[] {0, 140, 3840, 2160}, WindowGeometry.full(3840, 2160, 140));
+        check(WindowGeometry.near(new int[] {0, 140, 1920, 2160}, new int[] {3, 136, 1920, 2164}, 8), "near within 8 px");
+        check(!WindowGeometry.near(new int[] {0, 140, 1920, 2160}, new int[] {0, 140, 1940, 2160}, 8), "not near at 20 px");
+        check(!WindowGeometry.near(null, new int[] {0, 0, 1, 1}, 8), "near null");
         // round trip: the visible half stays the half whatever the scale
         int[] right = WindowGeometry.half(false, 3840, 2160, 140);
         eq(right, WindowGeometry.visibleOf(WindowGeometry.logicalFor(right, 0.7f), 0.7f));

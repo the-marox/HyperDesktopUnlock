@@ -29,8 +29,10 @@ import de.robv.android.xposed.XposedHelpers;
  * cornice non permette, sulla finestra in primo piano del monitor:
  *
  *   SNAP_LEFT / SNAP_RIGHT   finestra nella meta' sinistra / destra
- *   MAXIMIZE                 a tutto schermo (ricorda la finestra di prima)
- *   RESTORE                  da tutto schermo torna in finestra; gia' in finestra: al centro
+ *   MAXIMIZE                 finestra grande quanto il monitor, cornice visibile
+ *                            (ricorda la finestra di prima)
+ *   RESTORE                  agganciata o ingrandita: torna com'era; altrimenti al
+ *                            centro; da tutto schermo torna in finestra
  *
  * Si applicano con una WindowContainerTransaction (setWindowingMode + setBounds),
  * la stessa operazione che usa SystemUI quando la finestra si trascina col dito.
@@ -63,8 +65,10 @@ final class FreeformWindows {
         return new int[] { top, bottom };
     }
 
-    /** Ultima finestra visibile di ogni task prima di "a tutto schermo". */
-    private static final Map<Integer, int[]> beforeMax = new HashMap<>();
+    /** Finestra libera di ogni task prima di un aggancio o di "ingrandisci" (per Win+Giu'). */
+    private static final Map<Integer, int[]> floating = new HashMap<>();
+    /** Ultima posizione data da questi comandi a ogni task. */
+    private static final Map<Integer, int[]> placed = new HashMap<>();
 
     /** Thread di AltTabHooks.handler(). */
     static void perform(Cmd cmd, int displayId) {
@@ -79,38 +83,89 @@ final class FreeformWindows {
         refreshInset(displayId);
         int[] area = usableArea(disp.height());
         int dw = disp.width(), top = area[0], dh = area[1];
-        float scale = free(t) ? taskScale(t.taskId) : 1f;
 
         Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(t, "configuration"), "windowConfiguration");
         int mode = (Integer) XposedHelpers.callMethod(wc, "getWindowingMode");
         Rect cur = (Rect) XposedHelpers.callMethod(wc, "getBounds");
         boolean free = mode == FreeformLaunch.WINDOWING_MODE_FREEFORM;
+        boolean full = mode == FreeformLaunch.WINDOWING_MODE_FULLSCREEN;
+        if (!free && !full) { XLog.i("[windows] " + cmd + ": task " + t.taskId + " in modo " + mode + ", non gestito"); return; }
+        float scale = free ? taskScale(t.taskId) : 1f;
         int[] curVisible = free && cur != null && !cur.isEmpty()
                 ? WindowGeometry.visibleOf(new int[] { cur.left, cur.top, cur.right, cur.bottom }, scale) : null;
+        // la finestra e' ancora dove l'hanno messa questi comandi (agganciata o ingrandita)?
+        boolean ours = curVisible != null && WindowGeometry.near(curVisible, placed.get(t.taskId), 8);
 
         int[] visible;
         switch (cmd) {
             case SNAP_LEFT:  visible = WindowGeometry.half(true,  dw, dh, top); break;
             case SNAP_RIGHT: visible = WindowGeometry.half(false, dw, dh, top); break;
             case MAXIMIZE:
-                if (curVisible != null) beforeMax.put(t.taskId, curVisible);
-                apply(token, FreeformLaunch.WINDOWING_MODE_FULLSCREEN, null);
-                XLog.i("[windows] task " + t.taskId + " a tutto schermo");
-                return;
+                // Ingrandita resta una finestra libera: passare da tutto schermo a finestra
+                // fuori dai percorsi di HyperOS lascia la finestra "congelata" (test 3).
+                if (full) { XLog.i("[windows] MAXIMIZE: task " + t.taskId + " gia' a tutto schermo"); return; }
+                visible = WindowGeometry.full(dw, dh, top);
+                break;
             case RESTORE:
             default:
-                if (free && curVisible != null) visible = WindowGeometry.centerVisible(curVisible, dw, dh, top);
-                else {
-                    int[] old = beforeMax.remove(t.taskId);
-                    visible = old != null ? old : WindowGeometry.defaultVisible(dw, dh, top);
-                }
+                int[] old = floating.remove(t.taskId);
+                if (free && ours && old != null) visible = old;
+                else if (free && curVisible != null) visible = WindowGeometry.centerVisible(curVisible, dw, dh, top);
+                else visible = old != null ? old : WindowGeometry.defaultVisible(dw, dh, top);
+        }
+        if (cmd != Cmd.RESTORE) {
+            if (free && curVisible != null && !ours) floating.put(t.taskId, curVisible);
+            placed.put(t.taskId, visible);
+        } else {
+            placed.remove(t.taskId);
         }
         // La finestra si mette sempre a scala 1: i limiti logici sono quelli visibili.
         int[] l = WindowGeometry.logicalFor(visible, 1f);
-        apply(token, FreeformLaunch.WINDOWING_MODE_FREEFORM, new Rect(l[0], l[1], l[2], l[3]));
-        setTaskScale(t.taskId, 1f);
-        XLog.i("[windows] " + cmd + ": task " + t.taskId + " modo " + mode + " " + cur + " -> "
-                + new Rect(l[0], l[1], l[2], l[3]) + " (display " + dw + "x" + disp.height() + ", area " + top + ".." + dh + ", scala " + scale + ")");
+        Rect bounds = new Rect(l[0], l[1], l[2], l[3]);
+        String what = "[windows] " + cmd + ": task " + t.taskId + " modo " + mode + " " + cur + " -> " + bounds
+                + " (display " + dw + "x" + disp.height() + ", area " + top + ".." + dh + ", scala " + scale + ")";
+        if (free) {
+            setTaskScale(t.taskId, 1f); // prima: SystemUI riceve gia' la scala giusta con i nuovi limiti
+            apply(token, -1, bounds);
+            XLog.i(what);
+        } else {
+            toWindow(t.taskId, token, displayId, bounds, what);
+        }
+    }
+
+    /**
+     * Da tutto schermo a finestra. Con la sola WindowContainerTransaction il task diventa
+     * libero per il WindowManager ma la parte di SystemUI che gestisce le finestre libere
+     * non lo registra (riceve solo un cambio di informazioni, non la transizione): niente
+     * cornice ne' gesti finche' un'altra transizione non coinvolge il task (log del test 3:
+     * "mFreeformTaskIdsInZOrder = []", "miuiFreeformTaskInfo is null"). Lo stesso passaggio
+     * fatto da "recenti" con modo finestra (startActivityFromRecents, come la finestrella di
+     * HyperOS) passa da una transizione vera; i limiti si mettono subito dopo.
+     */
+    private static void toWindow(final int taskId, final Object token, int displayId, final Rect bounds, final String what) {
+        try {
+            android.app.ActivityOptions o = android.app.ActivityOptions.makeBasic();
+            XposedHelpers.callMethod(o, "setLaunchWindowingMode", FreeformLaunch.WINDOWING_MODE_FREEFORM);
+            o.setLaunchBounds(bounds);
+            o.setLaunchDisplayId(displayId);
+            Object atm = XposedHelpers.callStaticMethod(
+                    XposedHelpers.findClass("android.app.ActivityTaskManager", null), "getService");
+            Object r = XposedHelpers.callMethod(atm, "startActivityFromRecents", taskId, o.toBundle());
+            XLog.i(what + " [da recenti, esito " + r + "]");
+            AltTabHooks.handler().postDelayed(new Runnable() {
+                @Override public void run() {
+                    try {
+                        setTaskScale(taskId, 1f);
+                        apply(token, -1, bounds);
+                    } catch (Throwable e) { XLog.e("[windows] limiti dopo il passaggio a finestra non applicati", e); }
+                }
+            }, 400);
+        } catch (Throwable e) {
+            XLog.e("[windows] passaggio a finestra da recenti fallito, uso la transazione", e);
+            apply(token, FreeformLaunch.WINDOWING_MODE_FREEFORM, bounds);
+            setTaskScale(taskId, 1f);
+            XLog.i(what);
+        }
     }
 
     private static boolean free(ActivityManager.RunningTaskInfo t) {
@@ -162,10 +217,11 @@ final class FreeformWindows {
         return XposedHelpers.callStaticMethod(XposedHelpers.findClass("android.os.ServiceManager", null), "getService", "window");
     }
 
+    /** mode < 0: lascia il modo com'e' (solo limiti). */
     private static void apply(Object token, int mode, Rect bounds) {
         Object wct = XposedHelpers.newInstance(
                 XposedHelpers.findClass("android.window.WindowContainerTransaction", null));
-        XposedHelpers.callMethod(wct, "setWindowingMode", token, mode);
+        if (mode >= 0) XposedHelpers.callMethod(wct, "setWindowingMode", token, mode);
         if (bounds != null) XposedHelpers.callMethod(wct, "setBounds", token, bounds);
         Object atm = XposedHelpers.callStaticMethod(
                 XposedHelpers.findClass("android.app.ActivityTaskManager", null), "getService");

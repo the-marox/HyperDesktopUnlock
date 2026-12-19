@@ -65,6 +65,18 @@ final class WindowGeometry {
         return left ? new int[] { 0, top, mid, dh } : new int[] { mid, top, dw, dh };
     }
 
+    /** Tutta l'area utile (finestra "ingrandita", con la cornice ancora visibile). */
+    static int[] full(int dw, int dh, int top) {
+        return new int[] { 0, top, dw, dh };
+    }
+
+    /** Stessi rettangoli a meno di {@code tol} pixel per lato. */
+    static boolean near(int[] a, int[] b, int tol) {
+        if (a == null || b == null || a.length != 4 || b.length != 4) return false;
+        for (int i = 0; i < 4; i++) if (Math.abs(a[i] - b[i]) > tol) return false;
+        return true;
+    }
+
     /** La stessa finestra visibile, spostata al centro dell'area utile. */
     static int[] centerVisible(int[] visible, int dw, int dh, int top) {
         return centered(visible[2] - visible[0], visible[3] - visible[1], dw, dh, top);
