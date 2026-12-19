@@ -91,8 +91,8 @@ final class FreeformWindows {
         }
         int[] l = WindowGeometry.logicalFor(visible, scale);
         apply(token, FreeformLaunch.WINDOWING_MODE_FREEFORM, new Rect(l[0], l[1], l[2], l[3]));
-        XLog.i("[windows] " + cmd + ": task " + t.taskId + " -> " + new Rect(l[0], l[1], l[2], l[3])
-                + " (scala " + scale + ")");
+        XLog.i("[windows] " + cmd + ": task " + t.taskId + " modo " + mode + " " + cur + " -> "
+                + new Rect(l[0], l[1], l[2], l[3]) + " (display " + dw + "x" + dh + ", barra " + top + ", scala " + scale + ")");
     }
 
     private static void apply(Object token, int mode, Rect bounds) {
@@ -116,17 +116,39 @@ final class FreeformWindows {
         return new Rect(0, 0, p.x, p.y);
     }
 
-    /** Barra di stato del monitor: le finestre si mettono sotto. */
+    /**
+     * Barra di stato del monitor: le finestre si mettono sotto, cosi' la cornice di
+     * HyperOS (tre puntini in alto) resta visibile. Prima dal WindowState della barra
+     * (DisplayPolicy.getStatusBar, dentro system_server), poi dalle WindowMetrics.
+     */
     private static void refreshInset(int displayId) {
+        int top = -1;
+        String how = "";
         try {
-            Context ctx = AltTabHooks.systemContext();
-            Display d = ctx.getSystemService(DisplayManager.class).getDisplay(displayId);
-            if (d == null) return;
-            WindowManager wm = ctx.createDisplayContext(d).getSystemService(WindowManager.class);
-            WindowMetrics m = wm.getMaximumWindowMetrics();
-            Insets i = m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.statusBars());
-            topInset = Math.max(0, i.top);
-        } catch (Throwable t) { XLog.e("[windows] lettura barra di stato fallita", t); }
+            Object wms = XposedHelpers.callStaticMethod(
+                    XposedHelpers.findClass("android.os.ServiceManager", null), "getService", "window");
+            Object root = XposedHelpers.getObjectField(wms, "mRoot");
+            Object dc = XposedHelpers.callMethod(root, "getDisplayContent", displayId);
+            Object bar = dc != null ? XposedHelpers.callMethod(XposedHelpers.callMethod(dc, "getDisplayPolicy"), "getStatusBar") : null;
+            if (bar != null) {
+                Rect f = (Rect) XposedHelpers.callMethod(bar, "getFrame");
+                if (f != null && f.top <= 0 && f.height() > 0 && f.height() < 400) { top = f.bottom; how = "barra"; }
+            }
+        } catch (Throwable t) { XLog.e("[windows] barra di stato da DisplayPolicy non letta", t); }
+        if (top < 0) {
+            try {
+                Context ctx = AltTabHooks.systemContext();
+                Display d = ctx.getSystemService(DisplayManager.class).getDisplay(displayId);
+                if (d != null) {
+                    WindowManager wm = ctx.createDisplayContext(d).getSystemService(WindowManager.class);
+                    WindowMetrics m = wm.getMaximumWindowMetrics();
+                    Insets i = m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.statusBars());
+                    top = Math.max(0, i.top); how = "metriche";
+                }
+            } catch (Throwable t) { XLog.e("[windows] lettura barra di stato fallita", t); }
+        }
+        if (top >= 0 && top != topInset) XLog.i("[windows] barra di stato del monitor: " + top + " px (" + how + ")");
+        if (top >= 0) topInset = top;
     }
 
     /** Al collegamento e quando cambiano le impostazioni (thread handler). */
