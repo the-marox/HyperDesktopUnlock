@@ -81,6 +81,7 @@ final class DesktopSession {
         AltTabHooks.handler().post(new Runnable() {
             @Override public void run() { setKeepAwake(false); MonitorDimmer.stop(); }
         });
+        FreeformWindows.onMonitorRemoved();
     }
 
     // ------------------------------------------------------------------

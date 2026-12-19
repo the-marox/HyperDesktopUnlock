@@ -169,6 +169,39 @@ final class FreeformWindows {
         }
     }
 
+    /**
+     * Monitor scollegato: le finestre libere del monitor finiscono sul telefono con i
+     * limiti del monitor, quasi tutte fuori schermo (test 6: di WhatsApp si vedeva solo la
+     * barra in basso, in cima al telefono). Quelle che escono dallo schermo del telefono
+     * tornano a schermo intero; da finestra a schermo intero la transazione basta.
+     */
+    static void onMonitorRemoved() {
+        Runnable check = new Runnable() {
+            @Override public void run() {
+                try { fitPhone(); } catch (Throwable e) { XLog.e("[windows] finestre dopo lo scollegamento non sistemate", e); }
+            }
+        };
+        AltTabHooks.handler().postDelayed(check, 800);
+        AltTabHooks.handler().postDelayed(check, 3000);
+    }
+
+    private static void fitPhone() {
+        floating.clear();
+        placed.clear();
+        Rect phone = displayRect(0);
+        if (phone == null) return;
+        for (ActivityManager.RunningTaskInfo t : AltTabHooks.appTasks(0)) {
+            if (!free(t)) continue;
+            Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(t, "configuration"), "windowConfiguration");
+            Rect b = (Rect) XposedHelpers.callMethod(wc, "getBounds");
+            if (b == null || b.isEmpty() || phone.contains(b)) continue;
+            Object token = XposedHelpers.getObjectField(t, "token");
+            if (token == null) continue;
+            apply(token, FreeformLaunch.WINDOWING_MODE_FULLSCREEN, new Rect());
+            XLog.i("[windows] monitor scollegato: task " + t.taskId + " " + b + " fuori dal telefono " + phone + " -> schermo intero");
+        }
+    }
+
     private static boolean free(ActivityManager.RunningTaskInfo t) {
         try {
             Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(t, "configuration"), "windowConfiguration");

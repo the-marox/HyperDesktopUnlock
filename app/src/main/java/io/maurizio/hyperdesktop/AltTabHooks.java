@@ -210,6 +210,11 @@ public final class AltTabHooks {
         return out;
     }
 
+    /** App sul display (esclusi home/recenti e il dock), dalla piu' recente. */
+    static List<ActivityManager.RunningTaskInfo> appTasks(int displayId) {
+        return switchableTasks(displayId);
+    }
+
     /** App in primo piano sul display (esclusi home/recenti e il dock), null se nessuna. */
     static ActivityManager.RunningTaskInfo topTaskInfo(int displayId) {
         List<ActivityManager.RunningTaskInfo> l = switchableTasks(displayId);
