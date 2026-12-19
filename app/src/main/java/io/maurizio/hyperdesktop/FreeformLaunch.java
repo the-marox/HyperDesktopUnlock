@@ -68,6 +68,58 @@ final class FreeformLaunch {
         XLog.i("[freeform] app in finestra sul monitor: " + n + " hook su LaunchParamsController.calculate");
         Diag.mark("freeform", n > 0);
         hookScale(lp.classLoader);
+        hookMiuiOptions(lp.classLoader);
+    }
+
+    /**
+     * HyperOS legge le opzioni di avvio PRIMA di LaunchParamsController
+     * (MiuiFreeformServiceImpl.addLaunchFreeformActivityOptionIfNeed, log del test 2:
+     * "skip due to already set freeform options.getLaunchWindowingMode(): 1") e lo schermo
+     * intero chiesto da SmartDock vince comunque. Qui, con l'opzione accesa, uno schermo
+     * intero chiesto per il monitor diventa una finestra (non per il dock e i giochi).
+     */
+    private static void hookMiuiOptions(ClassLoader cl) {
+        Class<?> c = XposedHelpers.findClassIfExists("com.android.server.wm.MiuiFreeformServiceImpl", cl);
+        if (c == null) { XLog.i("[freeform] MiuiFreeformServiceImpl non trovata"); return; }
+        int n = XposedBridge.hookAllMethods(c, "addLaunchFreeformActivityOptionIfNeed", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!enabled || !ModuleState.enabled()) return;
+                try { overrideFullscreen(p.args); }
+                catch (Throwable t) { if (logged++ < 4) XLog.e("[freeform] opzioni HyperOS non lette", t); }
+            }
+        }).size();
+        XLog.i("[freeform] opzioni di avvio HyperOS: " + n + " hook");
+    }
+
+    /** Le ultime opzioni passate da schermo intero a finestra (le riconosce adjust()). */
+    private static volatile Object overridden;
+
+    private static void overrideFullscreen(Object[] args) {
+        int ext = ExternalDisplayGate.externalId;
+        if (ext <= 0 || !ExternalDisplayGate.present) return;
+        android.app.ActivityOptions o = null;
+        String pkg = null;
+        android.content.pm.ActivityInfo info = null;
+        for (Object a : args) {
+            if (a instanceof android.app.ActivityOptions) o = (android.app.ActivityOptions) a;
+            else if (a instanceof android.content.Intent && ((android.content.Intent) a).getComponent() != null)
+                pkg = ((android.content.Intent) a).getComponent().getPackageName();
+            else if (a instanceof android.content.pm.ActivityInfo) info = (android.content.pm.ActivityInfo) a;
+            else if (a != null && a.getClass().getName().equals("com.android.server.wm.ActivityRecord")) {
+                try { pkg = (String) XposedHelpers.getObjectField(a, "packageName"); } catch (Throwable ignored) {}
+                try { info = (android.content.pm.ActivityInfo) XposedHelpers.getObjectField(a, "info"); } catch (Throwable ignored) {}
+            }
+        }
+        if (o == null) return;
+        if (intCall(o, "getLaunchWindowingMode", 0) != WINDOWING_MODE_FULLSCREEN) return;
+        if (o.getLaunchDisplayId() != ext) return;
+        if (info != null && pkg == null) pkg = info.packageName;
+        if (pkg == null || pkg.equals(dockPkg)) return;
+        if (info != null && info.applicationInfo != null
+                && info.applicationInfo.category == android.content.pm.ApplicationInfo.CATEGORY_GAME) return;
+        XposedHelpers.callMethod(o, "setLaunchWindowingMode", WINDOWING_MODE_FREEFORM);
+        overridden = o;
+        if (logged < 12) { logged++; XLog.i("[freeform] " + pkg + ": schermo intero chiesto per il monitor -> finestra"); }
     }
 
     /**
@@ -143,20 +195,33 @@ final class FreeformLaunch {
         if (tda == null || displayIdOf(tda) != ext) return;
 
         int mode = XposedHelpers.getIntField(result, "mWindowingMode");
-        if (mode != WINDOWING_MODE_UNDEFINED && mode != WINDOWING_MODE_FULLSCREEN) return;
-        if (options != null && intCall(options, "getLaunchWindowingMode", 0) != WINDOWING_MODE_UNDEFINED) return;
+        boolean ours = options != null && options == overridden;
+        if (mode != WINDOWING_MODE_UNDEFINED && mode != WINDOWING_MODE_FULLSCREEN
+                && !(ours && mode == WINDOWING_MODE_FREEFORM)) return;
+        // Chi chiede una modalita' precisa la ottiene, tranne lo schermo intero: SmartDock con
+        // "Modalita' di avvio: fullscreen" lo chiede per ogni app (test 2), e con l'opzione
+        // accesa l'utente vuole le finestre. I giochi restano a schermo intero.
+        int asked = options != null ? intCall(options, "getLaunchWindowingMode", 0) : WINDOWING_MODE_UNDEFINED;
+        if (ours) asked = WINDOWING_MODE_FULLSCREEN;   // cambiate da noi in overrideFullscreen
+        if (asked != WINDOWING_MODE_UNDEFINED && asked != WINDOWING_MODE_FULLSCREEN) return;
 
         int type = intCall(activity, "getActivityType", ACTIVITY_TYPE_STANDARD);
         if (type != ACTIVITY_TYPE_UNDEFINED && type != ACTIVITY_TYPE_STANDARD) return;   // home, recenti, assistente
         String pkg = (String) XposedHelpers.getObjectField(activity, "packageName");
         if (pkg == null || pkg.equals(dockPkg)) return;
+        if (isGame(activity)) return;
+        if (asked == WINDOWING_MODE_FULLSCREEN) {
+            // anche le opzioni, che ActivityStarter rilegge dopo calculate()
+            try { XposedHelpers.callMethod(options, "setLaunchWindowingMode", WINDOWING_MODE_FREEFORM); }
+            catch (Throwable t) { if (logged < 12) XLog.e("[freeform] opzioni di avvio non modificate", t); }
+        }
 
         XposedHelpers.setIntField(result, "mWindowingMode", WINDOWING_MODE_FREEFORM);
         try { XposedHelpers.setFloatField(result, "mFreeFormScale", 1f); } catch (Throwable ignored) {}   // HyperOS
         lastPkg = pkg;
         lastAt = android.os.SystemClock.uptimeMillis();
         Rect b = (Rect) XposedHelpers.getObjectField(result, "mBounds");
-        if (b != null && b.isEmpty()) {
+        if (b != null && (b.isEmpty() || ours)) {   // chi chiedeva schermo intero: finestra grande
             Rect area = (Rect) XposedHelpers.callMethod(tda, "getBounds");
             if (area != null && !area.isEmpty()) {
                 float scale = 1f;   // vedi hookScale
@@ -168,8 +233,17 @@ final class FreeformLaunch {
         }
         if (logged < 12) {
             logged++;
-            XLog.i("[freeform] " + pkg + " aperta in finestra sul display " + ext + " " + b);
+            XLog.i("[freeform] " + pkg + " aperta in finestra sul display " + ext + " " + b
+                    + (asked == WINDOWING_MODE_FULLSCREEN ? " (chiesto schermo intero)" : ""));
         }
+    }
+
+    private static boolean isGame(Object activity) {
+        try {
+            android.content.pm.ActivityInfo ai = (android.content.pm.ActivityInfo) XposedHelpers.getObjectField(activity, "info");
+            return ai != null && ai.applicationInfo != null
+                    && ai.applicationInfo.category == android.content.pm.ApplicationInfo.CATEGORY_GAME;
+        } catch (Throwable t) { return false; }
     }
 
     static int displayIdOf(Object container) {

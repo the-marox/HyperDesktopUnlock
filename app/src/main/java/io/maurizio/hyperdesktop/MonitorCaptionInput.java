@@ -157,6 +157,22 @@ final class MonitorCaptionInput {
                 }
             }).size();
         }
+        // 4. niente "PIN" (finestra a bolla) sul monitor: HyperOS decide se il trascinamento
+        //    esce dallo schermo con le misure del TELEFONO (MultiTaskingDisplayInfo, 1200x2670
+        //    nel test 2), quindi sul monitor ogni trascinamento oltre x~1200 finiva in bolla,
+        //    e la bolla veniva messa nella regione del telefono.
+        Class<?> ctlr = XposedHelpers.findClassIfExists(PKG + "miuifreeform.MiuiFreeformModeController", cl);
+        if (ctlr != null) {
+            n += XposedBridge.hookAllMethods(ctlr, "isEnterPin", new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    if (!active() || p.args.length == 0 || p.args[0] == null) return;
+                    try {
+                        Object ti = XposedHelpers.callMethod(p.args[0], "getTaskInfo");
+                        if (ti != null && XposedHelpers.getIntField(ti, "displayId") > 0) p.setResult(false);
+                    } catch (Throwable ignored) {}
+                }
+            }).size();
+        }
         XLog.i("[caption] cornice delle finestre sul monitor: " + n + " hook");
         Diag.mark("caption", n >= 6);
     }

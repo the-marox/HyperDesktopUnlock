@@ -79,7 +79,7 @@ final class FreeformWindows {
         refreshInset(displayId);
         int[] area = usableArea(disp.height());
         int dw = disp.width(), top = area[0], dh = area[1];
-        float scale = lastScale;
+        float scale = free(t) ? taskScale(t.taskId) : 1f;
 
         Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(t, "configuration"), "windowConfiguration");
         int mode = (Integer) XposedHelpers.callMethod(wc, "getWindowingMode");
@@ -105,10 +105,61 @@ final class FreeformWindows {
                     visible = old != null ? old : WindowGeometry.defaultVisible(dw, dh, top);
                 }
         }
-        int[] l = WindowGeometry.logicalFor(visible, scale);
+        // La finestra si mette sempre a scala 1: i limiti logici sono quelli visibili.
+        int[] l = WindowGeometry.logicalFor(visible, 1f);
         apply(token, FreeformLaunch.WINDOWING_MODE_FREEFORM, new Rect(l[0], l[1], l[2], l[3]));
+        setTaskScale(t.taskId, 1f);
         XLog.i("[windows] " + cmd + ": task " + t.taskId + " modo " + mode + " " + cur + " -> "
                 + new Rect(l[0], l[1], l[2], l[3]) + " (display " + dw + "x" + disp.height() + ", area " + top + ".." + dh + ", scala " + scale + ")");
+    }
+
+    private static boolean free(ActivityManager.RunningTaskInfo t) {
+        try {
+            Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(t, "configuration"), "windowConfiguration");
+            return (Integer) XposedHelpers.callMethod(wc, "getWindowingMode") == FreeformLaunch.WINDOWING_MODE_FREEFORM;
+        } catch (Throwable e) { return false; }
+    }
+
+    // ------------------------------------------------------------------
+    // scala di HyperOS del task (MiuiFreeFormActivityStack.mFreeFormScale)
+    // ------------------------------------------------------------------
+    /**
+     * HyperOS ridimensiona le finestre libere cambiando la SCALA, non i limiti (prova
+     * del test 2: dall'angolo 0.7 -> 0.496 con limiti invariati). Per mettere la finestra
+     * visibile dove serve leggiamo la scala attuale e, dopo lo spostamento, la riportiamo
+     * a 1 (Task.setMiuiFreeformScale, sotto il lock del WindowManager).
+     */
+    private static float taskScale(int taskId) {
+        try {
+            Object task = task(taskId);
+            if (task == null) return 1f;
+            Object mffms = XposedHelpers.getObjectField(XposedHelpers.getObjectField(task, "mAtmService"), "mMiuiFreeFormManagerService");
+            int root = (Integer) XposedHelpers.callMethod(task, "getRootTaskId");
+            Object v = XposedHelpers.callMethod(mffms, "getFreeformScale", root);
+            if (v instanceof Float) return WindowGeometry.sane((Float) v);
+        } catch (Throwable e) { XLog.e("[windows] scala del task " + taskId + " non letta", e); }
+        return 1f;
+    }
+
+    private static void setTaskScale(int taskId, float scale) {
+        try {
+            Object wms = wms();
+            synchronized (XposedHelpers.getObjectField(wms, "mGlobalLock")) {
+                Object task = XposedHelpers.callMethod(XposedHelpers.getObjectField(wms, "mRoot"), "anyTaskForId", taskId);
+                if (task != null) XposedHelpers.callMethod(task, "setMiuiFreeformScale", scale);
+            }
+        } catch (Throwable e) { XLog.e("[windows] scala del task " + taskId + " non impostata", e); }
+    }
+
+    private static Object task(int taskId) {
+        Object wms = wms();
+        synchronized (XposedHelpers.getObjectField(wms, "mGlobalLock")) {
+            return XposedHelpers.callMethod(XposedHelpers.getObjectField(wms, "mRoot"), "anyTaskForId", taskId);
+        }
+    }
+
+    private static Object wms() {
+        return XposedHelpers.callStaticMethod(XposedHelpers.findClass("android.os.ServiceManager", null), "getService", "window");
     }
 
     private static void apply(Object token, int mode, Rect bounds) {
