@@ -43,6 +43,9 @@ import de.robv.android.xposed.XposedHelpers;
  *   Alt+F4                chiude l'app in primo piano sul monitor
  *   Win+D                 mostra il desktop del dock sul monitor
  *   Win+P                 accende/spegne lo schermo del telefono
+ *   Win+freccia sx/dx     finestra nella meta' sinistra/destra del monitor
+ *   Win+freccia su        finestra a tutto schermo
+ *   Win+freccia giu'      da tutto schermo a finestra; gia' in finestra: al centro
  *
  * Si disattivano tutte (con Alt+Tab) dalle impostazioni (Prefs.shortcuts).
  * Quando una combinazione con Win viene consumata, consumiamo anche il
@@ -53,7 +56,8 @@ final class DesktopShortcuts {
 
     private enum Action {
         SCREENSHOT(true), MOVE(false), CLOSE(true), SHOW_DESKTOP(true), TOGGLE_PHONE(false),
-        BACK(true), FOCUS_APP(true);
+        BACK(true), FOCUS_APP(true),
+        SNAP_LEFT(true), SNAP_RIGHT(true), MAXIMIZE(true), RESTORE(true);
 
         /** true = solo con il focus sul monitor; sul telefono il tasto fa quello di sempre. */
         final boolean monitorOnly;
@@ -107,6 +111,12 @@ final class DesktopShortcuts {
         if (meta && shift && !alt && !ctrl && c == KeyEvent.KEYCODE_S) return Action.SCREENSHOT;
         if (meta && shift && !alt && !ctrl && (c == KeyEvent.KEYCODE_DPAD_LEFT || c == KeyEvent.KEYCODE_DPAD_RIGHT
                 || c == KeyEvent.KEYCODE_DPAD_UP || c == KeyEvent.KEYCODE_DPAD_DOWN)) return Action.MOVE;
+        if (meta && !shift && !alt && !ctrl) {
+            if (c == KeyEvent.KEYCODE_DPAD_LEFT)  return Action.SNAP_LEFT;
+            if (c == KeyEvent.KEYCODE_DPAD_RIGHT) return Action.SNAP_RIGHT;
+            if (c == KeyEvent.KEYCODE_DPAD_UP)    return Action.MAXIMIZE;
+            if (c == KeyEvent.KEYCODE_DPAD_DOWN)  return Action.RESTORE;
+        }
         if (alt && !meta && !ctrl && c == KeyEvent.KEYCODE_F4) return Action.CLOSE;
         if (meta && !shift && !alt && !ctrl && c == KeyEvent.KEYCODE_D) return Action.SHOW_DESKTOP;
         if (meta && !shift && !alt && !ctrl && c == KeyEvent.KEYCODE_P) return Action.TOGGLE_PHONE;
@@ -123,6 +133,10 @@ final class DesktopShortcuts {
             case TOGGLE_PHONE: PhoneScreen.toggle(); break;
             case BACK:         injectBack(focused); break;
             case FOCUS_APP:    focusNth(focused, keyCode - KeyEvent.KEYCODE_1); break;
+            case SNAP_LEFT:    FreeformWindows.perform(FreeformWindows.Cmd.SNAP_LEFT, focused); break;
+            case SNAP_RIGHT:   FreeformWindows.perform(FreeformWindows.Cmd.SNAP_RIGHT, focused); break;
+            case MAXIMIZE:     FreeformWindows.perform(FreeformWindows.Cmd.MAXIMIZE, focused); break;
+            case RESTORE:      FreeformWindows.perform(FreeformWindows.Cmd.RESTORE, focused); break;
             case MOVE: {
                 int ext = ExternalDisplayGate.externalId;
                 if (ext <= 0) return;

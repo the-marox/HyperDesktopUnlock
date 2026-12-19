@@ -148,6 +148,8 @@ public class SettingsActivity extends Activity {
         }
         toggle(R.string.fit_status_bar_title, R.string.fit_status_bar_summary,
                Prefs.K_FIT_STATUS_BAR, Prefs.D_FIT_STATUS_BAR, true);
+        toggle(R.string.freeform_launch_title, R.string.freeform_launch_summary,
+               Prefs.K_FREEFORM_LAUNCH, Prefs.D_FREEFORM_LAUNCH, true);
         toggle(R.string.auto_dim_title, R.string.auto_dim_summary,
                Prefs.K_AUTO_DIM, Prefs.D_AUTO_DIM, true);
         sliderField(R.string.dim_max_title, R.string.dim_max_summary, Prefs.K_DIM_MAX,

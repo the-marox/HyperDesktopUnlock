@@ -72,7 +72,7 @@
     <string name="monitor_nits_title">显示器最大亮度（尼特）</string>
     <string name="monitor_nits_summary">可选，参考显示器规格表（SDR 值，例如 350）。设置后，调暗会以实际亮度为目标：暗处约 50 尼特，普通室内光约 130 尼特，日光下最高 400 尼特，因此更亮的显示器会被调得更暗。上限仍由“暗处最大调暗”决定。请把显示器自身亮度调到 100%。留空则使用标准曲线。</string>
     <string name="monitor_nits_invalid">请输入 100 到 2000 之间的值，或留空</string>
-    <string name="shortcuts_list">Alt+Tab · Alt+Shift+Tab — 在显示器上切换应用\nPrint Screen · Win+Shift+S — 显示器截图\nWin+Shift+方向键 — 在显示器和手机之间移动应用\nAlt+F4 — 关闭显示器上的应用\nWin+D — 显示 Dock 桌面\nWin+Backspace — 返回\nWin+1…9 — 聚焦第 N 个应用\nWin+P — 手机屏幕开/关</string>
+    <string name="shortcuts_list">Alt+Tab · Alt+Shift+Tab — 在显示器上切换应用\nPrint Screen · Win+Shift+S — 显示器截图\nWin+Shift+方向键 — 在显示器和手机之间移动应用\nAlt+F4 — 关闭显示器上的应用\nWin+D — 显示 Dock 桌面\nWin+Backspace — 返回\nWin+1…9 — 聚焦第 N 个应用\nWin+P — 手机屏幕开/关\nWin+左/右 — 窗口占左/右半屏\nWin+上 — 窗口全屏\nWin+下 — 恢复为窗口或居中</string>
 
     <string name="section_updates">更新</string>
     <string name="updates_checking">正在检查更新…</string>
@@ -108,4 +108,6 @@
     <string name="tile_off">关</string>
     <string name="tile_no_monitor">无显示器</string>
     <string name="tile_not_active">模块未启用</string>
+    <string name="freeform_launch_title">在显示器上以窗口打开应用（实验性）</string>
+    <string name="freeform_launch_summary">在显示器上打开的应用以浮动窗口启动，而不是全屏。显示器上 HyperOS 的窗口边框（三个点、把手、边缘）暂时不响应鼠标：请用 Win+方向键 摆放窗口。对开启后打开的应用生效。</string>
 </resources>

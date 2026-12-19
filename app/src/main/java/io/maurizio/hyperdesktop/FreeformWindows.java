@@ -1,0 +1,139 @@
+/*
+ * HyperDesktop Unlock
+ * Copyright (c) 2026 Maurizio Laschi (the-marox)
+ * SPDX-License-Identifier: MIT
+ */
+package io.maurizio.hyperdesktop;
+
+import android.app.ActivityManager;
+import android.content.Context;
+import android.graphics.Insets;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.WindowMetrics;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import de.robv.android.xposed.XposedHelpers;
+
+/**
+ * Comandi per le finestre delle app sul monitor (1.14.0), dal system_server.
+ *
+ * Sul monitor la cornice delle finestre di HyperOS (tre puntini, maniglia, bordi)
+ * non risponde al mouse, ma il sistema accetta senza problemi nuove posizioni e
+ * dimensioni del task (prove di dicembre 2026). Questi comandi fanno quello che la
+ * cornice non permette, sulla finestra in primo piano del monitor:
+ *
+ *   SNAP_LEFT / SNAP_RIGHT   finestra nella meta' sinistra / destra
+ *   MAXIMIZE                 a tutto schermo (ricorda la finestra di prima)
+ *   RESTORE                  da tutto schermo torna in finestra; gia' in finestra: al centro
+ *
+ * Si applicano con una WindowContainerTransaction (setWindowingMode + setBounds),
+ * la stessa operazione che usa SystemUI quando la finestra si trascina col dito.
+ * Le chiamano le scorciatoie da tastiera (DesktopShortcuts: Win+frecce).
+ */
+final class FreeformWindows {
+
+    enum Cmd { SNAP_LEFT, SNAP_RIGHT, MAXIMIZE, RESTORE }
+
+    /**
+     * Scala con cui HyperOS disegna le finestre libere (vedi WindowGeometry). 1 finche'
+     * non la si legge dal sistema; usata anche da FreeformLaunch per la finestra iniziale.
+     */
+    static volatile float lastScale = 1f;
+    /** Altezza della barra di stato del monitor, in pixel (0 se sconosciuta). */
+    static volatile int topInset = 0;
+
+    /** Ultima finestra visibile di ogni task prima di "a tutto schermo". */
+    private static final Map<Integer, int[]> beforeMax = new HashMap<>();
+
+    /** Thread di AltTabHooks.handler(). */
+    static void perform(Cmd cmd, int displayId) {
+        if (displayId <= 0) return;
+        ActivityManager.RunningTaskInfo t = AltTabHooks.topTaskInfo(displayId);
+        if (t == null) { XLog.i("[windows] " + cmd + ": nessuna app sul display " + displayId); return; }
+        Object token = XposedHelpers.getObjectField(t, "token");
+        if (token == null) { XLog.i("[windows] " + cmd + ": task " + t.taskId + " senza token"); return; }
+
+        Rect disp = displayRect(displayId);
+        if (disp == null) return;
+        refreshInset(displayId);
+        int dw = disp.width(), dh = disp.height(), top = topInset;
+        float scale = lastScale;
+
+        Object wc = XposedHelpers.getObjectField(t.configuration, "windowConfiguration");
+        int mode = (Integer) XposedHelpers.callMethod(wc, "getWindowingMode");
+        Rect cur = (Rect) XposedHelpers.callMethod(wc, "getBounds");
+        boolean free = mode == FreeformLaunch.WINDOWING_MODE_FREEFORM;
+        int[] curVisible = free && cur != null && !cur.isEmpty()
+                ? WindowGeometry.visibleOf(new int[] { cur.left, cur.top, cur.right, cur.bottom }, scale) : null;
+
+        int[] visible;
+        switch (cmd) {
+            case SNAP_LEFT:  visible = WindowGeometry.half(true,  dw, dh, top); break;
+            case SNAP_RIGHT: visible = WindowGeometry.half(false, dw, dh, top); break;
+            case MAXIMIZE:
+                if (curVisible != null) beforeMax.put(t.taskId, curVisible);
+                apply(token, FreeformLaunch.WINDOWING_MODE_FULLSCREEN, null);
+                XLog.i("[windows] task " + t.taskId + " a tutto schermo");
+                return;
+            case RESTORE:
+            default:
+                if (free && curVisible != null) visible = WindowGeometry.centerVisible(curVisible, dw, dh, top);
+                else {
+                    int[] old = beforeMax.remove(t.taskId);
+                    visible = old != null ? old : WindowGeometry.defaultVisible(dw, dh, top);
+                }
+        }
+        int[] l = WindowGeometry.logicalFor(visible, scale);
+        apply(token, FreeformLaunch.WINDOWING_MODE_FREEFORM, new Rect(l[0], l[1], l[2], l[3]));
+        XLog.i("[windows] " + cmd + ": task " + t.taskId + " -> " + new Rect(l[0], l[1], l[2], l[3])
+                + " (scala " + scale + ")");
+    }
+
+    private static void apply(Object token, int mode, Rect bounds) {
+        Object wct = XposedHelpers.newInstance(
+                XposedHelpers.findClass("android.window.WindowContainerTransaction", null));
+        XposedHelpers.callMethod(wct, "setWindowingMode", token, mode);
+        if (bounds != null) XposedHelpers.callMethod(wct, "setBounds", token, bounds);
+        Object atm = XposedHelpers.callStaticMethod(
+                XposedHelpers.findClass("android.app.ActivityTaskManager", null), "getService");
+        Object woc = XposedHelpers.callMethod(atm, "getWindowOrganizerController");
+        XposedHelpers.callMethod(woc, "applyTransaction", wct);
+    }
+
+    private static Rect displayRect(int displayId) {
+        Context ctx = AltTabHooks.systemContext();
+        if (ctx == null) return null;
+        Display d = ctx.getSystemService(DisplayManager.class).getDisplay(displayId);
+        if (d == null) return null;
+        android.graphics.Point p = new android.graphics.Point();
+        d.getRealSize(p);
+        return new Rect(0, 0, p.x, p.y);
+    }
+
+    /** Barra di stato del monitor: le finestre si mettono sotto. */
+    private static void refreshInset(int displayId) {
+        try {
+            Context ctx = AltTabHooks.systemContext();
+            Display d = ctx.getSystemService(DisplayManager.class).getDisplay(displayId);
+            if (d == null) return;
+            WindowManager wm = ctx.createDisplayContext(d).getSystemService(WindowManager.class);
+            WindowMetrics m = wm.getMaximumWindowMetrics();
+            Insets i = m.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.statusBars());
+            topInset = Math.max(0, i.top);
+        } catch (Throwable t) { XLog.e("[windows] lettura barra di stato fallita", t); }
+    }
+
+    /** Al collegamento e quando cambiano le impostazioni (thread handler). */
+    static void refresh(int displayId) {
+        if (displayId <= 0) return;
+        refreshInset(displayId);
+    }
+
+    private FreeformWindows() {}
+}

@@ -59,6 +59,7 @@ final class Prefs {
     static final String K_MODES_CACHE    = "modes_cache";   // solo l'app: modalita' viste sull'ultimo monitor
     static final String K_KEEP_AWAKE     = "keep_awake";
     static final String K_FIT_STATUS_BAR = "monitor_fit_status_bar";
+    static final String K_FREEFORM_LAUNCH = "monitor_freeform_launch";
     static final String K_AUTO_DIM       = "monitor_auto_dim";
     static final String K_DIM_MAX        = "monitor_dim_max";   // "10".."90" (%), assente = DIM_DEFAULT
     static final String K_MONITOR_NITS   = "monitor_max_nits";  // vuoto = sconosciuta (curva relativa)
@@ -77,6 +78,7 @@ final class Prefs {
     static final boolean D_KEEP_AWAKE    = false;
     static final boolean D_FIT_STATUS_BAR = false;   // sperimentale: spento finche' non e' provato
     static final boolean D_AUTO_DIM      = false;
+    static final boolean D_FREEFORM_LAUNCH = false;   // sperimentale
 
     /**
      * Densita': chiave assente = non toccare; 0 = predefinita del monitor;
@@ -167,6 +169,7 @@ final class Prefs {
         return Math.max(SENS_MIN, Math.min(SENS_MAX, v));
     }
     static int     density()       { return integer(K_DENSITY, DENSITY_INVALID); }
+    static boolean freeformLaunch() { return bool(K_FREEFORM_LAUNCH, D_FREEFORM_LAUNCH); }
     static boolean autoDim()       { return bool(K_AUTO_DIM, D_AUTO_DIM); }
     static final int NITS_MIN = 100, NITS_MAX = 2000;
     /** Luminosita' massima dichiarata del monitor; 0 = non impostata o fuori intervallo. */

@@ -29,6 +29,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 safe("gate",          () -> ExternalDisplayGate.hook(lp));
                 safe("stock-home",    () -> SecondaryHomeHooks.hook(lp));
                 safe("monitor-insets", () -> MonitorInsets.hook(lp));
+                safe("freeform",      () -> FreeformLaunch.hook(lp));
                 safe("desktop-flags", () -> DesktopModeHooks.hook(lp, "system_server"));
                 safe("mirror-guard",  () -> SettingsGuardHooks.hook(lp));
                 safe("mirror-policy", () -> MirrorPolicyHooks.hook(lp));
