@@ -47,7 +47,7 @@ final class FreeformWindowsUi {
 
     static final String EXTRA_TASK = "task", EXTRA_BOUNDS = "bounds", EXTRA_DISPLAY = "display", EXTRA_OP = "op";
     /** Operazioni (EXTRA_OP): senza = porta ai limiti EXTRA_BOUNDS. */
-    static final String OP_MINIMIZE = "minimize";
+    static final String OP_MINIMIZE = "minimize", OP_FULLSCREEN = "fullscreen", OP_WINDOW = "window";
     static final int RESULT_DONE = 1;
 
     private static final String CONTROLLER = "com.android.wm.shell.dagger.MultiTaskingControllerImpl";
@@ -59,6 +59,8 @@ final class FreeformWindowsUi {
     private static final String REPOSITORY = "com.android.wm.shell.multitasking.common.taskmanager.MultiTaskingTaskRepository";
     /** WindowManager.TRANSIT_TO_BACK. */
     private static final int TRANSIT_TO_BACK = 4;
+    /** Tipo di transizione di HyperOS "da tutto schermo a finestra" dal menu (MulWinSwitchAnimStarter). */
+    private static final int TYPE_TO_FREEFORM = 11100;
     private static final String CLICKS = "com.android.wm.shell.multitasking.miuimultiwinswitch.miuiwindowdecor.handlemenu.MiuiCaptionClickListener";
 
     private static ClassLoader cl;
@@ -319,8 +321,9 @@ final class FreeformWindowsUi {
             final int taskId = i.getIntExtra(EXTRA_TASK, -1);
             final int displayId = i.getIntExtra(EXTRA_DISPLAY, -1);
             final Rect bounds = i.getParcelableExtra(EXTRA_BOUNDS);
-            final boolean minimize = OP_MINIMIZE.equals(i.getStringExtra(EXTRA_OP));
-            if (taskId < 0 || (!minimize && (bounds == null || bounds.isEmpty()))) return;
+            final String op = i.getStringExtra(EXTRA_OP);
+            final boolean needsBounds = op == null || OP_WINDOW.equals(op);
+            if (taskId < 0 || (needsBounds && (bounds == null || bounds.isEmpty()))) return;
             final Object shell;
             final Object executor;
             try {
@@ -336,7 +339,11 @@ final class FreeformWindowsUi {
                 @Override public void run() {
                     int code = 0;
                     try {
-                        boolean ok = minimize ? minimizeTask(shell, taskId) : toBounds(shell, taskId, displayId, bounds);
+                        boolean ok;
+                        if (OP_MINIMIZE.equals(op)) ok = minimizeTask(shell, taskId);
+                        else if (OP_FULLSCREEN.equals(op)) ok = toFullscreen(shell, taskId);
+                        else if (OP_WINDOW.equals(op)) ok = toWindow(shell, taskId, displayId, bounds);
+                        else ok = toBounds(shell, taskId, displayId, bounds);
                         if (ok) code = RESULT_DONE;
                     } catch (Throwable t) {
                         if (logged++ < 5) XLog.e("[windows] spostamento dalla shell fallito", t);
@@ -350,6 +357,63 @@ final class FreeformWindowsUi {
             catch (Throwable t) { job.run(); }
         }
     };
+
+    /**
+     * Da finestra a tutto schermo come il pulsante "schermo intero" del menu dei tre
+     * puntini (MiuiCaptionClickListener.handleFullscreenClicked):
+     * MulWinSwitchAnimStarter.switchFreeformToFullscreen(RunningTaskInfo) -> transizione
+     * 11108 della shell, che riposiziona e ritaglia la superficie. Con la transazione
+     * mandata dal system_server (test 9) l'app restava spostata di ~300 px con una banda nera.
+     */
+    private static boolean toFullscreen(Object shell, int taskId) {
+        Object info = XposedHelpers.callMethod(XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository"),
+                "getMiuiFreeformTaskInfo", taskId);
+        if (info == null) {
+            XLog.i("[windows] task " + taskId + " non e' una finestra libera per la shell, niente tutto schermo");
+            return false;
+        }
+        Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
+        Object starter = XposedHelpers.callMethod(shell, "getMulWinSwitchStarter");
+        XposedHelpers.callMethod(starter, "switchFreeformToFullscreen", ti);
+        XLog.i("[windows] shell: task " + taskId + " a tutto schermo");
+        return true;
+    }
+
+    /**
+     * Da tutto schermo a finestra come la maniglia e il menu di HyperOS:
+     * MulWinSwitchTransition.startToFreeform(MultiTaskingTaskInfo, 11100, limiti). E' la
+     * transizione della shell che registra la finestra libera (onTaskStateChanged 2): il
+     * passaggio da "recenti" del test 9 la lasciava sconosciuta alla shell. La scala la
+     * sceglie HyperOS con le misure del telefono; poco dopo la rimettiamo a 1 ai limiti
+     * chiesti, con toBounds.
+     */
+    private static boolean toWindow(final Object shell, final int taskId, final int displayId, final Rect bounds) {
+        Object repo = XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository");
+        Object mti = XposedHelpers.callMethod(repo, "getMultiTaskingTaskInfo", taskId);
+        if (mti == null) {
+            XLog.i("[windows] task " + taskId + " sconosciuto alla shell, niente passaggio a finestra");
+            return false;
+        }
+        MonitorCaptionInput.forceMonitorMeasures(displayId);
+        Object tr = XposedHelpers.callMethod(shell, "getMulWinSwitchTransition");
+        XposedHelpers.callMethod(tr, "startToFreeform", mti, TYPE_TO_FREEFORM, new Rect(bounds));
+        XLog.i("[windows] shell: task " + taskId + " da tutto schermo a finestra " + bounds);
+        final Looper looper = Looper.myLooper();
+        if (looper != null) {
+            final Handler h = new Handler(looper);
+            Runnable fix = new Runnable() {
+                int tries;
+                @Override public void run() {
+                    try {
+                        if (toBounds(shell, taskId, displayId, bounds)) return;
+                    } catch (Throwable t) { if (logged++ < 5) XLog.e("[windows] limiti dopo il passaggio a finestra non applicati", t); return; }
+                    if (++tries < 3) h.postDelayed(this, 500);
+                }
+            };
+            h.postDelayed(fix, 700);
+        }
+        return true;
+    }
 
     /** Sul thread principale della shell. false = la shell non conosce la finestra. */
     private static boolean toBounds(Object shell, int taskId, int displayId, Rect bounds) {

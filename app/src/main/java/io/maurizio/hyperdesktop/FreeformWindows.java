@@ -109,12 +109,11 @@ final class FreeformWindows {
             case MAXIMIZE:
                 if (full) { XLog.i("[windows] MAXIMIZE: task " + t.taskId + " gia' a tutto schermo"); return; }
                 visible = WindowGeometry.full(dw, dh, top);
-                // gia' ingrandita: secondo Win+Su = tutto schermo vero (da finestra a tutto
-                // schermo la transazione basta; il ritorno passa da recenti, vedi toWindow)
+                // gia' ingrandita: secondo Win+Su = tutto schermo vero, come il pulsante
+                // del menu di HyperOS (vedi fullscreen)
                 if (ours && WindowGeometry.near(curVisible, visible, 8)) {
                     fullFromMax.add(t.taskId);
-                    apply(token, FreeformLaunch.WINDOWING_MODE_FULLSCREEN, new Rect());
-                    XLog.i("[windows] MAXIMIZE: task " + t.taskId + " da ingrandita a tutto schermo");
+                    fullscreen(t.taskId, token, displayId);
                     return;
                 }
                 break;
@@ -202,7 +201,47 @@ final class FreeformWindows {
     }
 
     /**
-     * Da tutto schermo a finestra. Con la sola WindowContainerTransaction il task diventa
+     * Da finestra a tutto schermo: la shell di SystemUI con la transizione del pulsante
+     * "schermo intero" di HyperOS (FreeformWindowsUi.toFullscreen). Senza la shell la
+     * transazione dal system_server, che nel test 9 lasciava l'app spostata in basso.
+     */
+    private static void fullscreen(final int taskId, final Object token, int displayId) {
+        Intent i = new Intent(Prefs.ACTION_WINDOW)
+                .putExtra(FreeformWindowsUi.EXTRA_OP, FreeformWindowsUi.OP_FULLSCREEN)
+                .putExtra(FreeformWindowsUi.EXTRA_TASK, taskId)
+                .putExtra(FreeformWindowsUi.EXTRA_DISPLAY, displayId);
+        toShell(i, new Runnable() {
+            @Override public void run() { XLog.i("[windows] MAXIMIZE: task " + taskId + " da ingrandita a tutto schermo [shell]"); }
+        }, new Runnable() {
+            @Override public void run() {
+                try {
+                    apply(token, FreeformLaunch.WINDOWING_MODE_FULLSCREEN, new Rect());
+                    XLog.i("[windows] MAXIMIZE: task " + taskId + " da ingrandita a tutto schermo [diretto]");
+                } catch (Throwable e) { XLog.e("[windows] tutto schermo non applicato", e); }
+            }
+        });
+    }
+
+    /**
+     * Da tutto schermo a finestra: prima la shell di SystemUI con la transizione della
+     * maniglia e del menu di HyperOS (FreeformWindowsUi.toWindow), che registra anche la
+     * finestra libera nella shell. Se la shell non la prende, da "recenti" come prima.
+     */
+    private static void toWindow(final int taskId, final Object token, final int displayId, final Rect bounds, final String what) {
+        Intent i = new Intent(Prefs.ACTION_WINDOW)
+                .putExtra(FreeformWindowsUi.EXTRA_OP, FreeformWindowsUi.OP_WINDOW)
+                .putExtra(FreeformWindowsUi.EXTRA_TASK, taskId)
+                .putExtra(FreeformWindowsUi.EXTRA_DISPLAY, displayId)
+                .putExtra(FreeformWindowsUi.EXTRA_BOUNDS, new Rect(bounds));
+        toShell(i, new Runnable() {
+            @Override public void run() { XLog.i(what + " [shell]"); }
+        }, new Runnable() {
+            @Override public void run() { toWindowFromRecents(taskId, token, displayId, bounds, what); }
+        });
+    }
+
+    /**
+     * Da tutto schermo a finestra senza la shell. Con la sola WindowContainerTransaction il task diventa
      * libero per il WindowManager ma la parte di SystemUI che gestisce le finestre libere
      * non lo registra (riceve solo un cambio di informazioni, non la transizione): niente
      * cornice ne' gesti finche' un'altra transizione non coinvolge il task (log del test 3:
@@ -210,7 +249,7 @@ final class FreeformWindows {
      * fatto da "recenti" con modo finestra (startActivityFromRecents, come la finestrella di
      * HyperOS) passa da una transizione vera; i limiti si mettono subito dopo.
      */
-    private static void toWindow(final int taskId, final Object token, int displayId, final Rect bounds, final String what) {
+    private static void toWindowFromRecents(final int taskId, final Object token, int displayId, final Rect bounds, final String what) {
         try {
             android.app.ActivityOptions o = android.app.ActivityOptions.makeBasic();
             XposedHelpers.callMethod(o, "setLaunchWindowingMode", FreeformLaunch.WINDOWING_MODE_FREEFORM);
