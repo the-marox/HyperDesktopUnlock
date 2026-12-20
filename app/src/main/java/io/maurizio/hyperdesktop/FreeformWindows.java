@@ -33,8 +33,8 @@ import de.robv.android.xposed.XposedHelpers;
  *   SNAP_LEFT / SNAP_RIGHT   finestra nella meta' sinistra / destra
  *   MAXIMIZE                 finestra grande quanto il monitor, cornice visibile
  *                            (ricorda la finestra di prima)
- *   RESTORE                  agganciata o ingrandita: torna com'era; altrimenti al
- *                            centro; da tutto schermo torna in finestra
+ *   RESTORE                  agganciata o ingrandita: torna com'era; finestra normale:
+ *                            minimizzata (in secondo piano); da tutto schermo torna in finestra
  *
  * I limiti di una finestra libera li applica la shell di SystemUI (FreeformWindowsUi,
  * col percorso di HyperOS, cosi' cornice e ritaglio seguono); da tutto schermo a
@@ -112,8 +112,15 @@ final class FreeformWindows {
                 break;
             case RESTORE:
             default:
+                // finestra normale (non agganciata ne' ingrandita): Win+Giu' la minimizza, come su Windows
+                if (free && !ours) {
+                    floating.remove(t.taskId);
+                    placed.remove(t.taskId);
+                    minimize(t.taskId, token);
+                    return;
+                }
                 int[] old = floating.remove(t.taskId);
-                if (free && ours && old != null) visible = old;
+                if (free && old != null) visible = old;
                 else if (free && curVisible != null) visible = WindowGeometry.centerVisible(curVisible, dw, dh, top);
                 else visible = old != null ? old : WindowGeometry.defaultVisible(dw, dh, top);
         }
@@ -133,6 +140,40 @@ final class FreeformWindows {
         } else {
             toWindow(t.taskId, token, displayId, bounds, what);
         }
+    }
+
+    /**
+     * Manda il task in secondo piano (dietro al desktop del dock): come un'app che chiama
+     * moveTaskToBack, quindi con la transizione TO_BACK che la shell di HyperOS gestisce.
+     * Torna davanti dalla barra del dock o con Alt+Tab.
+     */
+    static void minimize(int taskId, Object token) {
+        try {
+            Object wms = wms();
+            android.os.IBinder activity;
+            synchronized (XposedHelpers.getObjectField(wms, "mGlobalLock")) {
+                Object task = XposedHelpers.callMethod(XposedHelpers.getObjectField(wms, "mRoot"), "anyTaskForId", taskId);
+                Object ar = task != null ? XposedHelpers.callMethod(task, "getTopNonFinishingActivity") : null;
+                activity = ar != null ? (android.os.IBinder) XposedHelpers.getObjectField(ar, "token") : null;
+            }
+            if (activity != null) {
+                Object atm = XposedHelpers.callStaticMethod(
+                        XposedHelpers.findClass("android.app.ActivityTaskManager", null), "getService");
+                Object r = XposedHelpers.callMethod(atm, "moveActivityTaskToBack", activity, true);
+                XLog.i("[windows] MINIMIZE: task " + taskId + " in secondo piano (" + r + ")");
+                if (Boolean.TRUE.equals(r)) return;
+            }
+        } catch (Throwable e) { XLog.e("[windows] minimizzazione del task " + taskId + " fallita, provo la transazione", e); }
+        if (token == null) return;
+        try {
+            Object wct = XposedHelpers.newInstance(
+                    XposedHelpers.findClass("android.window.WindowContainerTransaction", null));
+            XposedHelpers.callMethod(wct, "reorder", token, false);
+            Object atm = XposedHelpers.callStaticMethod(
+                    XposedHelpers.findClass("android.app.ActivityTaskManager", null), "getService");
+            XposedHelpers.callMethod(XposedHelpers.callMethod(atm, "getWindowOrganizerController"), "applyTransaction", wct);
+            XLog.i("[windows] MINIMIZE: task " + taskId + " in fondo (transazione)");
+        } catch (Throwable e) { XLog.e("[windows] minimizzazione del task " + taskId + " fallita", e); }
     }
 
     /**
