@@ -93,6 +93,7 @@ final class FreeformWindowsUi {
         hookOrientation();
         hookFirstScale();
         FreeformResize.hook(cl);
+        FreeformSnap.hook(cl);
     }
 
     /** Task info (MiuiFreeformModeTaskInfo) tra gli argomenti, null se non c'e'. */
