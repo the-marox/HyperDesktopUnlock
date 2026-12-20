@@ -50,8 +50,8 @@ final class FreeformWindowsUi {
     static final String OP_MINIMIZE = "minimize", OP_FULLSCREEN = "fullscreen", OP_WINDOW = "window";
     static final int RESULT_DONE = 1;
 
-    private static final String CONTROLLER = "com.android.wm.shell.dagger.MultiTaskingControllerImpl";
-    private static final String INFO_CHANGE = "miui.app.MiuiFreeFormManager$MiuiFreeFormInfoChange";
+    static final String CONTROLLER = "com.android.wm.shell.dagger.MultiTaskingControllerImpl";
+    static final String INFO_CHANGE = "miui.app.MiuiFreeFormManager$MiuiFreeFormInfoChange";
     /** Tipo di animazione di HyperOS per portare la finestra a un rettangolo (applyFreeformAvoidAnimation). */
     private static final int ANIM_TO_BOUNDS = 12;
 
@@ -64,7 +64,7 @@ final class FreeformWindowsUi {
     private static final String CLICKS = "com.android.wm.shell.multitasking.miuimultiwinswitch.miuiwindowdecor.handlemenu.MiuiCaptionClickListener";
 
     private static ClassLoader cl;
-    private static Context appContext;
+    static Context appContext;
     private static boolean registered;
     private static int logged;
 
@@ -92,6 +92,7 @@ final class FreeformWindowsUi {
         hookFreeformButton();
         hookOrientation();
         hookFirstScale();
+        FreeformResize.hook(cl);
     }
 
     /** Task info (MiuiFreeformModeTaskInfo) tra gli argomenti, null se non c'e'. */
@@ -236,6 +237,10 @@ final class FreeformWindowsUi {
         Object token = XposedHelpers.getObjectField(taskInfo, "token");
         int taskId = XposedHelpers.getIntField(taskInfo, "taskId");
         Object wct = XposedHelpers.newInstance(XposedHelpers.findClass("android.window.WindowContainerTransaction", cl));
+        // una finestra "sempre in primo piano" resta sopra alle altre anche in fondo alla
+        // lista (test 10): prima si toglie, poi va in fondo, sotto la home del dock
+        try { XposedHelpers.callMethod(wct, "setAlwaysOnTop", token, false); }
+        catch (Throwable t) { if (logged++ < 5) XLog.e("[windows] setAlwaysOnTop non disponibile", t); }
         XposedHelpers.callMethod(wct, "reorder", token, false);
         Object shell = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, cl), "getInstance");
         Object ctl = XposedHelpers.callMethod(shell, "getMiuiFreeformModeController");
@@ -301,7 +306,7 @@ final class FreeformWindowsUi {
      * Area per le finestre sul display, come FreeformWindows.usableArea nel system_server:
      * {larghezza, alto, basso}, sotto la barra di stato e lo spazio della cornice di HyperOS.
      */
-    private static int[] usableArea(int displayId) {
+    static int[] usableArea(int displayId) {
         if (appContext == null) return null;
         DisplayManager dm = appContext.getSystemService(DisplayManager.class);
         Display disp = dm != null ? dm.getDisplay(displayId) : null;
@@ -416,7 +421,7 @@ final class FreeformWindowsUi {
     }
 
     /** Sul thread principale della shell. false = la shell non conosce la finestra. */
-    private static boolean toBounds(Object shell, int taskId, int displayId, Rect bounds) {
+    static boolean toBounds(Object shell, int taskId, int displayId, Rect bounds) {
         Object repo = XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository");
         Object info = XposedHelpers.callMethod(repo, "getMiuiFreeformTaskInfo", taskId);
         if (info == null) {
@@ -465,7 +470,7 @@ final class FreeformWindowsUi {
     }
 
     /** Scala di HyperOS della finestra per la shell; NaN se sconosciuta (si rimanda 1). */
-    private static float scaleOf(Object info, Object taskInfo) {
+    static float scaleOf(Object info, Object taskInfo) {
         try {
             Object v = XposedHelpers.callMethod(info, "getFreeformScale");
             if (v instanceof Float) return (Float) v;

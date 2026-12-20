@@ -100,14 +100,20 @@ final class FreeformWindows {
         int[] curVisible = free && cur != null && !cur.isEmpty()
                 ? WindowGeometry.visibleOf(new int[] { cur.left, cur.top, cur.right, cur.bottom }, scale) : null;
         // la finestra e' ancora dove l'hanno messa questi comandi (agganciata o ingrandita)?
-        boolean ours = curVisible != null && WindowGeometry.near(curVisible, placed.get(t.taskId), 8);
+        // (anche agganciata trascinandola a un bordo: FreeformWindowsUi, nella shell)
+        boolean ours = curVisible != null && (WindowGeometry.near(curVisible, placed.get(t.taskId), 8)
+                || snapped(curVisible, dw, dh, top));
 
         int[] visible;
+        // agganciata a meta' o a un quarto: Win+Su / Win+Giu' passano tra meta' e quarti,
+        // come su Windows (meta' -> quarto sopra/sotto, quarto -> meta' o ingrandita)
+        int[] step = ours ? quarterStep(cmd, curVisible, dw, dh, top) : null;
         switch (cmd) {
             case SNAP_LEFT:  visible = WindowGeometry.half(true,  dw, dh, top); break;
             case SNAP_RIGHT: visible = WindowGeometry.half(false, dw, dh, top); break;
             case MAXIMIZE:
                 if (full) { XLog.i("[windows] MAXIMIZE: task " + t.taskId + " gia' a tutto schermo"); return; }
+                if (step != null) { visible = step; break; }
                 visible = WindowGeometry.full(dw, dh, top);
                 // gia' ingrandita: secondo Win+Su = tutto schermo vero, come il pulsante
                 // del menu di HyperOS (vedi fullscreen)
@@ -119,6 +125,7 @@ final class FreeformWindows {
                 break;
             case RESTORE:
             default:
+                if (step != null) { visible = step; placed.put(t.taskId, visible); break; }
                 // finestra normale (non agganciata ne' ingrandita): Win+Giu' la minimizza, come su Windows
                 if (free && !ours) {
                     floating.remove(t.taskId);
@@ -143,7 +150,7 @@ final class FreeformWindows {
         if (cmd != Cmd.RESTORE) {
             if (free && curVisible != null && !ours) floating.put(t.taskId, curVisible);
             placed.put(t.taskId, visible);
-        } else {
+        } else if (step == null) {
             placed.remove(t.taskId);
         }
         // La finestra si mette sempre a scala 1: i limiti logici sono quelli visibili.
@@ -156,6 +163,36 @@ final class FreeformWindows {
         } else {
             toWindow(t.taskId, token, displayId, bounds, what);
         }
+    }
+
+    /** Finestra esattamente a una meta', a un quarto o ingrandita. */
+    private static boolean snapped(int[] cur, int dw, int dh, int top) {
+        for (int z = WindowGeometry.SNAP_LEFT; z <= WindowGeometry.SNAP_BOTTOM_RIGHT; z++) {
+            if (WindowGeometry.near(cur, WindowGeometry.snapRect(z, dw, dh, top), 8)) return true;
+        }
+        return WindowGeometry.near(cur, WindowGeometry.full(dw, dh, top), 8);
+    }
+
+    /**
+     * Passi tra meta' e quarti per una finestra agganciata da questi comandi; null se la
+     * finestra non e' ne' una meta' ne' un quarto (o il comando non e' Su/Giu').
+     * Meta' + Su = quarto sopra, meta' + Giu' = quarto sotto; quarto sopra + Su =
+     * ingrandita, quarto sopra + Giu' = meta'; quarto sotto + Su = meta' (+ Giu' = come
+     * prima, torna alla finestra libera).
+     */
+    private static int[] quarterStep(Cmd cmd, int[] cur, int dw, int dh, int top) {
+        if (cmd != Cmd.MAXIMIZE && cmd != Cmd.RESTORE) return null;
+        boolean up = cmd == Cmd.MAXIMIZE;
+        for (int side = 0; side < 2; side++) {
+            boolean left = side == 0;
+            if (WindowGeometry.near(cur, WindowGeometry.half(left, dw, dh, top), 8))
+                return WindowGeometry.quarter(left, up, dw, dh, top);
+            if (WindowGeometry.near(cur, WindowGeometry.quarter(left, true, dw, dh, top), 8))
+                return up ? WindowGeometry.full(dw, dh, top) : WindowGeometry.half(left, dw, dh, top);
+            if (WindowGeometry.near(cur, WindowGeometry.quarter(left, false, dw, dh, top), 8))
+                return up ? WindowGeometry.half(left, dw, dh, top) : null;
+        }
+        return null;
     }
 
     /**
@@ -300,9 +337,20 @@ final class FreeformWindows {
             if (!free(t)) continue;
             Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(t, "configuration"), "windowConfiguration");
             Rect b = (Rect) XposedHelpers.callMethod(wc, "getBounds");
-            if (b == null || b.isEmpty() || phone.contains(b)) continue;
             Object token = XposedHelpers.getObjectField(t, "token");
             if (token == null) continue;
+            if (b != null && !b.isEmpty() && phone.contains(b)) {
+                // sul monitor non era "sempre in primo piano" (FreeformLaunch.hookOrder);
+                // sul telefono la finestra torna a galleggiare sopra le app
+                try {
+                    Object wct = XposedHelpers.newInstance(
+                            XposedHelpers.findClass("android.window.WindowContainerTransaction", null));
+                    XposedHelpers.callMethod(wct, "setAlwaysOnTop", token, true);
+                    applyWct(wct);
+                } catch (Throwable e) { XLog.e("[windows] sempre in primo piano non ripristinato", e); }
+                continue;
+            }
+            if (b == null || b.isEmpty()) continue;
             apply(token, FreeformLaunch.WINDOWING_MODE_FULLSCREEN, new Rect());
             XLog.i("[windows] monitor scollegato: task " + t.taskId + " " + b + " fuori dal telefono " + phone + " -> schermo intero");
         }
@@ -409,6 +457,10 @@ final class FreeformWindows {
                 XposedHelpers.findClass("android.window.WindowContainerTransaction", null));
         if (mode >= 0) XposedHelpers.callMethod(wct, "setWindowingMode", token, mode);
         if (bounds != null) XposedHelpers.callMethod(wct, "setBounds", token, bounds);
+        applyWct(wct);
+    }
+
+    private static void applyWct(Object wct) {
         Object atm = XposedHelpers.callStaticMethod(
                 XposedHelpers.findClass("android.app.ActivityTaskManager", null), "getService");
         Object woc = XposedHelpers.callMethod(atm, "getWindowOrganizerController");

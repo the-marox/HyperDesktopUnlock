@@ -63,6 +63,42 @@ public final class WindowGeometryTest {
         check(WindowGeometry.isEmpty(null), "null empty");
         check(WindowGeometry.isEmpty(new int[] {5, 5, 5, 10}), "zero width empty");
         check(!WindowGeometry.isEmpty(r), "non empty");
+
+        // quarters of the usable area (top 300, bottom 2096 on the 4K monitor)
+        eq(new int[] {0, 300, 1920, 1198}, WindowGeometry.quarter(true, true, 3840, 2096, 300));
+        eq(new int[] {1920, 1198, 3840, 2096}, WindowGeometry.quarter(false, false, 3840, 2096, 300));
+
+        // free resize: bottom-right corner follows the pointer
+        int[] w = {768, 392, 3072, 1907};
+        int br = WindowGeometry.EDGE_RIGHT | WindowGeometry.EDGE_BOTTOM;
+        eq(new int[] {768, 392, 3272, 1707}, WindowGeometry.resized(w, br, 200, -200, 3840, 2096, 300, 200));
+        // left edge only: height unchanged, width grows to the left
+        eq(new int[] {568, 392, 3072, 1907}, WindowGeometry.resized(w, WindowGeometry.EDGE_LEFT, -200, 500, 3840, 2096, 300, 200));
+        // clamped to the display and to the minimum side
+        eq(new int[] {768, 392, 3840, 2096}, WindowGeometry.resized(w, br, 5000, 5000, 3840, 2096, 300, 200));
+        eq(new int[] {768, 392, 968, 592}, WindowGeometry.resized(w, br, -5000, -5000, 3840, 2096, 300, 200));
+        eq(new int[] {0, 392, 3072, 1907}, WindowGeometry.resized(w, WindowGeometry.EDGE_LEFT, -5000, 0, 3840, 2096, 300, 200));
+        eq(new int[] {2872, 392, 3072, 1907}, WindowGeometry.resized(w, WindowGeometry.EDGE_LEFT, 5000, 0, 3840, 2096, 300, 200));
+
+        // edges under the pointer (16 px outside, 8 inside, handle 120 px each side of the centre)
+        check(WindowGeometry.edgesAt(w, 760, 1000, 16, 8, 120) == WindowGeometry.EDGE_LEFT, "left edge");
+        check(WindowGeometry.edgesAt(w, 3080, 1000, 16, 8, 120) == WindowGeometry.EDGE_RIGHT, "right edge");
+        check(WindowGeometry.edgesAt(w, 1200, 1910, 16, 8, 120) == WindowGeometry.EDGE_BOTTOM, "bottom edge");
+        check(WindowGeometry.edgesAt(w, 1920, 1910, 16, 8, 120) == 0, "bottom handle left to HyperOS");
+        check(WindowGeometry.edgesAt(w, 3075, 1912, 16, 8, 120) == br, "bottom-right corner");
+        check(WindowGeometry.edgesAt(w, 2000, 1000, 16, 8, 120) == 0, "inside the window");
+        check(WindowGeometry.edgesAt(w, 700, 1000, 16, 8, 120) == 0, "too far left");
+        check(WindowGeometry.edgesAt(w, 760, 380, 16, 8, 120) == 0, "above the window (move bar)");
+
+        // drag-to-edge snapping
+        check(WindowGeometry.snapZone(2, 1200, 3840, 2096, 300, 8) == WindowGeometry.SNAP_LEFT, "left half");
+        check(WindowGeometry.snapZone(3838, 1200, 3840, 2096, 300, 8) == WindowGeometry.SNAP_RIGHT, "right half");
+        check(WindowGeometry.snapZone(0, 350, 3840, 2096, 300, 8) == WindowGeometry.SNAP_TOP_LEFT, "top-left quarter");
+        check(WindowGeometry.snapZone(3839, 2050, 3840, 2096, 300, 8) == WindowGeometry.SNAP_BOTTOM_RIGHT, "bottom-right quarter");
+        check(WindowGeometry.snapZone(1900, 1200, 3840, 2096, 300, 8) == WindowGeometry.SNAP_NONE, "middle: no snap");
+        check(WindowGeometry.snapZone(0, 100, 3840, 2096, 300, 8) == WindowGeometry.SNAP_NONE, "status bar: HyperOS full screen");
+        eq(WindowGeometry.half(false, 3840, 2096, 300), WindowGeometry.snapRect(WindowGeometry.SNAP_RIGHT, 3840, 2096, 300));
+        check(WindowGeometry.snapRect(WindowGeometry.SNAP_NONE, 3840, 2096, 300) == null, "no rect without zone");
     }
 
     private static void eq(int[] want, int[] got) {

@@ -69,6 +69,57 @@ final class FreeformLaunch {
         Diag.mark("freeform", n > 0);
         hookScale(lp.classLoader);
         hookMiuiOptions(lp.classLoader);
+        hookOrder(lp.classLoader);
+    }
+
+    /**
+     * Ordine delle finestre sul monitor come su un desktop. HyperOS rende "sempre in primo
+     * piano" (alwaysOnTop) ogni finestra libera: sul telefono galleggia sopra l'app a
+     * schermo intero. Ma TaskDisplayArea tiene i task alwaysOnTop in una fascia sopra gli
+     * altri, quindi sul monitor (test 10) Win+Giu' non mandava dietro la finestra, e un
+     * clic su una finestra o un'app che aveva perso alwaysOnTop non la portava davanti
+     * (MiuiFreeFormManagerService.adjustMovedToTopIfNeed). Tutti i punti che lo
+     * impostano (avvio, ritorno dai recenti o dal dock, WCT della shell) passano da
+     * Task.setAlwaysOnTop: sul monitor, per le finestre libere, resta false.
+     *
+     * Senza alwaysOnTop un clic sul desktop del dock (home) porterebbe la home sopra a
+     * tutte le finestre (WindowManagerService.handleTaskFocusChange la lascia passare se
+     * la finestra a fuoco e' libera): sul monitor il clic sulla home non la sposta.
+     */
+    private static void hookOrder(ClassLoader cl) {
+        int n = 0;
+        Class<?> task = XposedHelpers.findClassIfExists("com.android.server.wm.Task", cl);
+        if (task != null) n += XposedBridge.hookAllMethods(task, "setAlwaysOnTop", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!enabled || p.args.length != 1 || !Boolean.TRUE.equals(p.args[0]) || !ModuleState.enabled()) return;
+                try {
+                    if (!onMonitor(p.thisObject) || intCall(p.thisObject, "getWindowingMode", -1) != WINDOWING_MODE_FREEFORM) return;
+                    p.args[0] = false;
+                    if (orderLogged++ < 10) XLog.i("[freeform] task " + intCall(p.thisObject, "getRootTaskId", -1) + " sul monitor: niente 'sempre in primo piano'");
+                } catch (Throwable t) { if (logged++ < 4) XLog.e("[freeform] alwaysOnTop non controllato", t); }
+            }
+        }).size();
+        Class<?> wms = XposedHelpers.findClassIfExists("com.android.server.wm.WindowManagerService", cl);
+        if (wms != null) n += XposedBridge.hookAllMethods(wms, "handleTaskFocusChange", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!enabled || p.args.length == 0 || p.args[0] == null || !ModuleState.enabled()) return;
+                try {
+                    Object t = p.args[0];
+                    if (!onMonitor(t) || !Boolean.TRUE.equals(XposedHelpers.callMethod(t, "isActivityTypeHome"))) return;
+                    p.setResult(null);
+                    if (orderLogged++ < 10) XLog.i("[freeform] clic sul desktop del monitor: la home resta sotto le finestre");
+                } catch (Throwable t) { if (logged++ < 4) XLog.e("[freeform] clic sulla home non controllato", t); }
+            }
+        }).size();
+        XLog.i("[freeform] ordine delle finestre sul monitor: " + n + " hook");
+        Diag.mark("freeform-order", n >= 2);
+    }
+    private static volatile int orderLogged;
+
+    /** Task sul monitor (lock del WindowManager: solo campi e getter). */
+    private static boolean onMonitor(Object task) {
+        int ext = ExternalDisplayGate.externalId;
+        return ext > 0 && ExternalDisplayGate.present && displayIdOf(task) == ext;
     }
 
     /**
