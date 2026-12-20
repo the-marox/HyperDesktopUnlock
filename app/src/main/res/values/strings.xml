@@ -79,7 +79,7 @@
     <string name="monitor_nits_title">Monitor maximum brightness (nits)</string>
     <string name="monitor_nits_summary">Optional, from the monitor\'s spec sheet (SDR value, for example 350). With this set, dimming aims at a real brightness: about 50 nits in the dark, about 130 under normal indoor light, up to 400 in daylight, so a brighter monitor is dimmed more. "Maximum dimming in the dark" still caps it. Set the monitor\'s own brightness to 100%. Leave empty for the standard curve.</string>
     <string name="monitor_nits_invalid">Enter a value between 100 and 2000, or leave empty</string>
-    <string name="shortcuts_list">Alt+Tab · Alt+Shift+Tab — switch apps on the monitor\nPrint Screen · Win+Shift+S — screenshot of the monitor\nWin+Shift+Arrow — move an app between monitor and phone\nAlt+F4 — close the app on the monitor\nWin+D — show the dock\'s desktop\nWin+Backspace — Back\nWin+1…9 — focus the Nth app\nWin+P — phone screen on/off\nWin+Left/Right — window on the left/right half\nWin+Up — maximize the window\nWin+Down — restore the window, or minimize it</string>
+    <string name="shortcuts_list">Alt+Tab · Alt+Shift+Tab — switch apps on the monitor\nPrint Screen · Win+Shift+S — screenshot of the monitor\nWin+Shift+Arrow — move an app between monitor and phone\nAlt+F4 — close the app on the monitor\nWin+D — show the dock\'s desktop\nWin+Backspace — Back\nWin+1…9 — focus the Nth app\nWin+P — phone screen on/off\nWin+Left/Right — window on the left/right half\nWin+Up — maximize the window, again for full screen\nWin+Down — restore the window, or minimize it</string>
 
     <string name="section_updates">Updates</string>
     <string name="updates_checking">Checking for updates…</string>

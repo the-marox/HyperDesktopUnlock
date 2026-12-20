@@ -32,7 +32,7 @@ import de.robv.android.xposed.XposedHelpers;
  *
  *   SNAP_LEFT / SNAP_RIGHT   finestra nella meta' sinistra / destra
  *   MAXIMIZE                 finestra grande quanto il monitor, cornice visibile
- *                            (ricorda la finestra di prima)
+ *                            (ricorda la finestra di prima); gia' ingrandita: tutto schermo
  *   RESTORE                  agganciata o ingrandita: torna com'era; finestra normale:
  *                            minimizzata (in secondo piano); da tutto schermo torna in finestra
  *
@@ -73,6 +73,8 @@ final class FreeformWindows {
     private static final Map<Integer, int[]> floating = new HashMap<>();
     /** Ultima posizione data da questi comandi a ogni task. */
     private static final Map<Integer, int[]> placed = new HashMap<>();
+    /** Task messi a tutto schermo da "ingrandita" (Win+Giu' li riporta ingranditi). */
+    private static final java.util.Set<Integer> fullFromMax = new java.util.HashSet<>();
 
     /** Thread di AltTabHooks.handler(). */
     static void perform(Cmd cmd, int displayId) {
@@ -105,10 +107,16 @@ final class FreeformWindows {
             case SNAP_LEFT:  visible = WindowGeometry.half(true,  dw, dh, top); break;
             case SNAP_RIGHT: visible = WindowGeometry.half(false, dw, dh, top); break;
             case MAXIMIZE:
-                // Ingrandita resta una finestra libera: passare da tutto schermo a finestra
-                // fuori dai percorsi di HyperOS lascia la finestra "congelata" (test 3).
                 if (full) { XLog.i("[windows] MAXIMIZE: task " + t.taskId + " gia' a tutto schermo"); return; }
                 visible = WindowGeometry.full(dw, dh, top);
+                // gia' ingrandita: secondo Win+Su = tutto schermo vero (da finestra a tutto
+                // schermo la transazione basta; il ritorno passa da recenti, vedi toWindow)
+                if (ours && WindowGeometry.near(curVisible, visible, 8)) {
+                    fullFromMax.add(t.taskId);
+                    apply(token, FreeformLaunch.WINDOWING_MODE_FULLSCREEN, new Rect());
+                    XLog.i("[windows] MAXIMIZE: task " + t.taskId + " da ingrandita a tutto schermo");
+                    return;
+                }
                 break;
             case RESTORE:
             default:
@@ -117,6 +125,15 @@ final class FreeformWindows {
                     floating.remove(t.taskId);
                     placed.remove(t.taskId);
                     minimize(t.taskId, token);
+                    return;
+                }
+                // da tutto schermo arrivato da "ingrandita": un passo indietro, di nuovo ingrandita
+                if (full && fullFromMax.remove(t.taskId)) {
+                    visible = WindowGeometry.full(dw, dh, top);
+                    placed.put(t.taskId, visible);
+                    int[] l0 = WindowGeometry.logicalFor(visible, 1f);
+                    Rect b0 = new Rect(l0[0], l0[1], l0[2], l0[3]);
+                    toWindow(t.taskId, token, displayId, b0, "[windows] RESTORE: task " + t.taskId + " da tutto schermo a ingrandita " + b0);
                     return;
                 }
                 int[] old = floating.remove(t.taskId);
@@ -229,6 +246,7 @@ final class FreeformWindows {
     private static void fitPhone() {
         floating.clear();
         placed.clear();
+        fullFromMax.clear();
         Rect phone = displayRect(0);
         if (phone == null) return;
         for (ActivityManager.RunningTaskInfo t : AltTabHooks.appTasks(0)) {
