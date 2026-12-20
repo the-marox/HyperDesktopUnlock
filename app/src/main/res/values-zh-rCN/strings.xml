@@ -77,8 +77,8 @@
     <string name="section_updates">更新</string>
     <string name="updates_checking">正在检查更新…</string>
     <string name="updates_latest">已是最新版本（v%1$s）。</string>
-    <string name="updates_available">有可用更新：%1$s——点按打开 Releases。</string>
-    <string name="updates_error">无法检查更新——点按打开 Releases。</string>
+    <string name="updates_available">有可用更新：%1$s</string>
+    <string name="updates_error">无法连接 GitHub 检查更新。</string>
 
     <string name="touchpad_back_title">触控板返回手势</string>
     <string name="touchpad_back_summary">从手机左边缘或右边缘向中间滑动，即可在显示器上返回，和手机上一样。如果从边缘移动指针时受到干扰，请关闭。</string>
@@ -112,4 +112,17 @@
     <string name="freeform_launch_summary">在显示器上打开的应用以浮动窗口启动而不是全屏，并保持完整大小（HyperOS 会缩小到 70%）。用 Win+方向键 摆放窗口。对开启后打开的应用生效。</string>
     <string name="monitor_caption_title">显示器上的窗口边框可用鼠标操作（实验性）</string>
     <string name="monitor_caption_summary">让显示器上 HyperOS 的窗口边框响应操作：三个点菜单、拖动顶部栏、底部把手、从边缘调整大小。HyperOS 只在手机屏幕上监听边框；此选项为显示器添加同样的监听。会修改 SystemUI：如有问题，请关闭并重新连接显示器。</string>
+    <string name="updates_installed">已安装：v%1$s</string>
+    <string name="updates_download">下载 APK</string>
+    <string name="updates_open_page">更新内容</string>
+    <string name="updates_check_now">立即检查更新</string>
+    <string name="updates_last_check">上次检查：%1$s。</string>
+    <string name="updates_notify_title">有新版本时通知我</string>
+    <string name="updates_notify_summary">在后台每天约两次检查 GitHub，有新版本时显示通知。Android 会请求通知权限。</string>
+    <string name="updates_pre_title">包括测试版</string>
+    <string name="updates_pre_summary">除稳定版外，也提示预发布版本（如 v1.14.1-test1 这样的测试版）。</string>
+    <string name="updates_channel">应用更新</string>
+    <string name="updates_notif_title">HyperDesktop Unlock %1$s 已发布</string>
+    <string name="updates_notif_text">当前为 v%1$s。点按查看更新。</string>
+    <string name="updates_notif_denied">此应用的通知未被允许，更新通知保持关闭。</string>
 </resources>

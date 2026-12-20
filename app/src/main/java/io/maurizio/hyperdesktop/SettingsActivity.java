@@ -39,12 +39,10 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONObject;
+import io.maurizio.hyperdesktop.UpdateChecker.Release;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -64,11 +62,6 @@ import java.util.TreeSet;
  */
 public class SettingsActivity extends Activity {
 
-    private static final String RELEASES_API  =
-        "https://api.github.com/repos/the-marox/HyperDesktopUnlock/releases/latest";
-    private static final String RELEASES_PAGE =
-        "https://github.com/the-marox/HyperDesktopUnlock/releases";
-
     /**
      * Per processo: ContextImpl tiene in cache le preferenze e controlla il modo
      * solo alla prima apertura, quindi l'esito del primo tentativo va ricordato.
@@ -82,6 +75,12 @@ public class SettingsActivity extends Activity {
     private LinearLayout root;
     private TextView oldWarn;
     private Button oldButton;
+    private LinearLayout updateBanner;
+    private TextView updateBannerText, updateStatus;
+    private Button updateApkButton, updatePageButton, updateCheckButton;
+    private Switch updateNotifySwitch;
+    private boolean updateChecking;
+    private static final int REQ_NOTIF = 7;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -95,9 +94,14 @@ public class SettingsActivity extends Activity {
         scroll.addView(root);
         setContentView(scroll);
 
-        header(getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME);
+        header(getString(R.string.app_name) + " " + UpdateChecker.installed());
         oldPackageRow();
-        if (prefs == null) { note(getString(R.string.status_unavailable)); return; }
+        updateBannerRow();
+        if (prefs == null) {
+            note(getString(R.string.status_unavailable));
+            updatesSection();
+            return;
+        }
         note(getString(Boolean.TRUE.equals(sModuleActive) ? R.string.status_active : R.string.status_inactive));
         masterSwitch();
 
@@ -168,8 +172,7 @@ public class SettingsActivity extends Activity {
         section(R.string.section_diag);
         diagnosticsRow();
 
-        section(R.string.section_updates);
-        updatesRow();
+        updatesSection();
     }
 
     /**
@@ -595,35 +598,125 @@ public class SettingsActivity extends Activity {
     }
 
     // ------------------------------------------------------------------
-    // controllo aggiornamenti (rete dall'app, in background, silenzioso in caso di errore)
+    // controllo aggiornamenti (UpdateChecker: rete solo qui nell'app, in background)
     // ------------------------------------------------------------------
-    private void updatesRow() {
-        final TextView v = new TextView(this);
-        v.setText(getString(R.string.updates_checking));
-        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        v.setPadding(0, dp(10), 0, dp(10));
-        root.addView(v, matchWidth());
-        checkUpdates(v);
+    /** Riquadro in cima, visibile solo se c'e' una versione piu' recente. */
+    private void updateBannerRow() {
+        updateBanner = new LinearLayout(this);
+        updateBanner.setOrientation(LinearLayout.VERTICAL);
+        updateBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(0x2E2196F3);
+        updateBanner.setBackground(bg);
+        updateBannerText = new TextView(this);
+        updateBannerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        updateBannerText.setTypeface(Typeface.DEFAULT_BOLD);
+        updateBanner.addView(updateBannerText, matchWidth());
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        updateApkButton = new Button(this);
+        updateApkButton.setAllCaps(false);
+        updateApkButton.setText(R.string.updates_download);
+        updatePageButton = new Button(this);
+        updatePageButton.setAllCaps(false);
+        updatePageButton.setText(R.string.updates_open_page);
+        buttons.addView(updateApkButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        buttons.addView(updatePageButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        updateBanner.addView(buttons, matchWidth());
+        updateBanner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lp = matchWidth();
+        lp.topMargin = dp(10);
+        root.addView(updateBanner, lp);
     }
 
-    private void checkUpdates(final TextView v) {
-        final String current = BuildConfig.VERSION_NAME;
+    private void updatesSection() {
+        section(R.string.section_updates);
+        updateStatus = new TextView(this);
+        updateStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        updateStatus.setPadding(0, dp(6), 0, dp(4));
+        root.addView(updateStatus, matchWidth());
+
+        updateCheckButton = new Button(this);
+        updateCheckButton.setAllCaps(false);
+        updateCheckButton.setText(R.string.updates_check_now);
+        updateCheckButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { checkUpdates(true); }
+        });
+        root.addView(updateCheckButton, matchWidth());
+
+        final SharedPreferences up = UpdateChecker.prefs(this);
+        updateNotifySwitch = updateSwitch(R.string.updates_notify_title, R.string.updates_notify_summary,
+                up.getBoolean(UpdateChecker.K_NOTIFY, UpdateChecker.D_NOTIFY),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton b, boolean v) {
+                        up.edit().putBoolean(UpdateChecker.K_NOTIFY, v).commit();
+                        if (v && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+                                android.Manifest.permission.POST_NOTIFICATIONS)
+                                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, REQ_NOTIF);
+                        }
+                        UpdateChecker.schedule(SettingsActivity.this);
+                    }
+                });
+        updateSwitch(R.string.updates_pre_title, R.string.updates_pre_summary,
+                up.getBoolean(UpdateChecker.K_PRERELEASE, UpdateChecker.D_PRERELEASE),
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton b, boolean v) {
+                        up.edit().putBoolean(UpdateChecker.K_PRERELEASE, v).commit();
+                        checkUpdates(true);
+                    }
+                });
+
+        UpdateChecker.schedule(this);
+        Release cached = UpdateChecker.cached(this);
+        if (cached != null) showUpdate(cached, false);
+        checkUpdates(false);
+    }
+
+    private Switch updateSwitch(int title, int summary, boolean checked, CompoundButton.OnCheckedChangeListener l) {
+        Switch sw = new Switch(this);
+        sw.setText(title);
+        sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        sw.setChecked(checked);
+        sw.setPadding(0, dp(12), 0, dp(2));
+        sw.setOnCheckedChangeListener(l);
+        root.addView(sw, matchWidth());
+        small(getString(summary));
+        return sw;
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code != REQ_NOTIF) return;
+        boolean granted = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (!granted && updateNotifySwitch != null) {
+            updateNotifySwitch.setChecked(false);   // il listener spegne anche il job
+            Toast.makeText(this, R.string.updates_notif_denied, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void checkUpdates(final boolean manual) {
+        if (updateChecking) return;
+        updateChecking = true;
+        if (updateCheckButton != null) updateCheckButton.setEnabled(false);
+        if (manual || UpdateChecker.cached(this) == null) {
+            if (updateStatus != null) updateStatus.setText(R.string.updates_checking);
+        }
+        final android.content.Context app = getApplicationContext();
         new Thread(new Runnable() {
             @Override public void run() {
-                String tag = fetchLatestTag();
-                final String latest = tag;
+                final Release r = UpdateChecker.fetch(app);
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
+                        updateChecking = false;
                         if (isFinishing() || isDestroyed()) return;   // schermata chiusa durante la richiesta
-                        if (latest == null) {
-                            v.setText(getString(R.string.updates_error));
-                            v.setOnClickListener(openReleases());
-                        } else if (compareVersions(latest, current) > 0) {
-                            v.setText(getString(R.string.updates_available, latest));
-                            v.setOnClickListener(openReleases());
+                        if (updateCheckButton != null) updateCheckButton.setEnabled(true);
+                        if (r == null) {
+                            if (updateStatus != null) updateStatus.setText(R.string.updates_error);
+                            if (manual) Toast.makeText(SettingsActivity.this, R.string.updates_error, Toast.LENGTH_SHORT).show();
                         } else {
-                            v.setText(getString(R.string.updates_latest, current));
-                            v.setClickable(false);
+                            showUpdate(r, manual);
                         }
                     }
                 });
@@ -631,63 +724,35 @@ public class SettingsActivity extends Activity {
         }, "HyperDesktop-updatecheck").start();
     }
 
-    private View.OnClickListener openReleases() {
-        return new View.OnClickListener() {
-            @Override public void onClick(View view) {
-                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_PAGE))); }
-                catch (Throwable ignored) {}
-            }
-        };
-    }
-
-    private static String fetchLatestTag() {
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new URL(RELEASES_API).openConnection();
-            c.setConnectTimeout(6000);
-            c.setReadTimeout(6000);
-            c.setRequestProperty("Accept", "application/vnd.github+json");
-            c.setRequestProperty("User-Agent", "HyperDesktopUnlock");
-            if (c.getResponseCode() != 200) return null;
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
-                String line;
-                while ((line = r.readLine()) != null) sb.append(line);
-            }
-            String tag = new JSONObject(sb.toString()).optString("tag_name", "");
-            return tag.isEmpty() ? null : tag;
-        } catch (Throwable t) {
-            return null;
-        } finally {
-            if (c != null) c.disconnect();
+    private void showUpdate(final Release r, boolean manual) {
+        boolean newer = r.newerThanInstalled();
+        String when = "";
+        long last = UpdateChecker.lastCheck(this);
+        if (last > 0) {
+            when = "\n" + getString(R.string.updates_last_check,
+                    android.text.format.DateUtils.formatDateTime(this, last,
+                            android.text.format.DateUtils.FORMAT_SHOW_DATE
+                            | android.text.format.DateUtils.FORMAT_SHOW_TIME
+                            | android.text.format.DateUtils.FORMAT_ABBREV_MONTH));
         }
-    }
-
-    /** Confronto versioni "1.7.0" / "v1.7.0". >0 se a e' piu' recente di b. */
-    private static int compareVersions(String a, String b) {
-        int[] x = parseVersion(a), y = parseVersion(b);
-        for (int i = 0; i < Math.max(x.length, y.length); i++) {
-            int xi = i < x.length ? x[i] : 0, yi = i < y.length ? y[i] : 0;
-            if (xi != yi) return Integer.compare(xi, yi);
+        if (updateStatus != null) {
+            updateStatus.setText((newer ? getString(R.string.updates_available, r.tag)
+                    : getString(R.string.updates_latest, UpdateChecker.installed())) + when);
         }
-        return 0;
-    }
-
-    private static int[] parseVersion(String s) {
-        s = s.trim();
-        if (s.startsWith("v") || s.startsWith("V")) s = s.substring(1);
-        String[] parts = s.split("\\.");
-        int[] out = new int[parts.length];
-        for (int i = 0; i < parts.length; i++) {
-            int n = 0;
-            for (int j = 0; j < parts[i].length(); j++) {
-                char ch = parts[i].charAt(j);
-                if (ch < '0' || ch > '9') break;
-                n = n * 10 + (ch - '0');
-            }
-            out[i] = n;
-        }
-        return out;
+        if (manual && !newer) Toast.makeText(this, getString(R.string.updates_latest, UpdateChecker.installed()),
+                Toast.LENGTH_SHORT).show();
+        if (updateBanner == null) return;
+        if (!newer) { updateBanner.setVisibility(View.GONE); return; }
+        updateBannerText.setText(getString(R.string.updates_available, r.tag)
+                + "\n" + getString(R.string.updates_installed, UpdateChecker.installed()));
+        updateApkButton.setVisibility(r.apkUrl != null ? View.VISIBLE : View.GONE);
+        updateApkButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { UpdateChecker.open(SettingsActivity.this, r.apkUrl); }
+        });
+        updatePageButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { UpdateChecker.open(SettingsActivity.this, r.pageUrl); }
+        });
+        updateBanner.setVisibility(View.VISIBLE);
     }
 
     // ------------------------------------------------------------------
