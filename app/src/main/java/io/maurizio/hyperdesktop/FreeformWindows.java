@@ -124,7 +124,7 @@ final class FreeformWindows {
                 if (free && !ours) {
                     floating.remove(t.taskId);
                     placed.remove(t.taskId);
-                    minimize(t.taskId, token);
+                    minimizeViaShell(t.taskId, displayId);
                     return;
                 }
                 // da tutto schermo arrivato da "ingrandita": un passo indietro, di nuovo ingrandita
@@ -160,11 +160,30 @@ final class FreeformWindows {
     }
 
     /**
-     * Manda il task in secondo piano (dietro al desktop del dock): come un'app che chiama
-     * moveTaskToBack, quindi con la transizione TO_BACK che la shell di HyperOS gestisce.
+     * Manda il task in secondo piano (dietro al desktop del dock), come il pulsante
+     * "finestra" del menu: la shell di SystemUI avvia la transizione TO_BACK, cosi' la
+     * finestra resta libera e la sua superficie sparisce davvero. Nel test 9 la sola
+     * transazione dal system_server la metteva dietro senza nasconderla: restava
+     * disegnata sopra mentre il mouse arrivava alla finestra sotto.
      * Torna davanti dalla barra del dock o con Alt+Tab.
      */
-    static void minimize(int taskId, Object token) {
+    private static void minimizeViaShell(final int taskId, int displayId) {
+        Intent i = new Intent(Prefs.ACTION_WINDOW)
+                .putExtra(FreeformWindowsUi.EXTRA_OP, FreeformWindowsUi.OP_MINIMIZE)
+                .putExtra(FreeformWindowsUi.EXTRA_TASK, taskId)
+                .putExtra(FreeformWindowsUi.EXTRA_DISPLAY, displayId);
+        toShell(i, new Runnable() {
+            @Override public void run() { XLog.i("[windows] MINIMIZE: task " + taskId + " [shell]"); }
+        }, new Runnable() {
+            @Override public void run() { minimize(taskId); }
+        });
+    }
+
+    /**
+     * Senza la shell: come un'app che chiama moveTaskToBack (da Android 12 sta in
+     * ActivityClientController). Il WindowManager avvia la sua transizione TO_BACK.
+     */
+    static void minimize(int taskId) {
         try {
             Object wms = wms();
             android.os.IBinder activity;
@@ -173,23 +192,12 @@ final class FreeformWindows {
                 Object ar = task != null ? XposedHelpers.callMethod(task, "getTopNonFinishingActivity") : null;
                 activity = ar != null ? (android.os.IBinder) XposedHelpers.getObjectField(ar, "token") : null;
             }
-            if (activity != null) {
-                Object atm = XposedHelpers.callStaticMethod(
-                        XposedHelpers.findClass("android.app.ActivityTaskManager", null), "getService");
-                Object r = XposedHelpers.callMethod(atm, "moveActivityTaskToBack", activity, true);
-                XLog.i("[windows] MINIMIZE: task " + taskId + " in secondo piano (" + r + ")");
-                if (Boolean.TRUE.equals(r)) return;
-            }
-        } catch (Throwable e) { XLog.e("[windows] minimizzazione del task " + taskId + " fallita, provo la transazione", e); }
-        if (token == null) return;
-        try {
-            Object wct = XposedHelpers.newInstance(
-                    XposedHelpers.findClass("android.window.WindowContainerTransaction", null));
-            XposedHelpers.callMethod(wct, "reorder", token, false);
+            if (activity == null) { XLog.i("[windows] MINIMIZE: task " + taskId + " senza attivita'"); return; }
             Object atm = XposedHelpers.callStaticMethod(
                     XposedHelpers.findClass("android.app.ActivityTaskManager", null), "getService");
-            XposedHelpers.callMethod(XposedHelpers.callMethod(atm, "getWindowOrganizerController"), "applyTransaction", wct);
-            XLog.i("[windows] MINIMIZE: task " + taskId + " in fondo (transazione)");
+            Object client = XposedHelpers.getObjectField(atm, "mActivityClientController");
+            Object r = XposedHelpers.callMethod(client, "moveActivityTaskToBack", activity, true);
+            XLog.i("[windows] MINIMIZE: task " + taskId + " in secondo piano [diretto, esito " + r + "]");
         } catch (Throwable e) { XLog.e("[windows] minimizzazione del task " + taskId + " fallita", e); }
     }
 
@@ -316,22 +324,35 @@ final class FreeformWindows {
      * transazione dal system_server come prima.
      */
     private static void viaShell(final int taskId, final Object token, int displayId, final Rect bounds, final String what) {
-        Context ctx = AltTabHooks.systemContext();
-        if (ctx == null) { direct(taskId, token, bounds, what + " [diretto]"); return; }
-        Intent i = new Intent(Prefs.ACTION_WINDOW).setPackage("com.android.systemui")
+        Intent i = new Intent(Prefs.ACTION_WINDOW)
                 .putExtra(FreeformWindowsUi.EXTRA_TASK, taskId)
                 .putExtra(FreeformWindowsUi.EXTRA_DISPLAY, displayId)
                 .putExtra(FreeformWindowsUi.EXTRA_BOUNDS, new Rect(bounds));
+        toShell(i, new Runnable() {
+            @Override public void run() { XLog.i(what + " [shell]"); }
+        }, new Runnable() {
+            @Override public void run() { direct(taskId, token, bounds, what + " [diretto: la shell non l'ha preso]"); }
+        });
+    }
+
+    /**
+     * Broadcast ordinato a SystemUI (FreeformWindowsUi); done se la shell risponde
+     * RESULT_DONE, altrimenti fallback. Entrambi sul thread di AltTabHooks.handler().
+     */
+    private static void toShell(Intent i, final Runnable done, final Runnable fallback) {
+        Context ctx = AltTabHooks.systemContext();
+        if (ctx == null) { fallback.run(); return; }
+        i.setPackage("com.android.systemui");
         try {
             ctx.sendOrderedBroadcastAsUser(i, android.os.Process.myUserHandle(), null, new BroadcastReceiver() {
                 @Override public void onReceive(Context c, Intent r) {
-                    if (getResultCode() == FreeformWindowsUi.RESULT_DONE) XLog.i(what + " [shell]");
-                    else direct(taskId, token, bounds, what + " [diretto: la shell non l'ha preso]");
+                    if (getResultCode() == FreeformWindowsUi.RESULT_DONE) done.run();
+                    else fallback.run();
                 }
             }, AltTabHooks.handler(), 0, null, null);
         } catch (Throwable e) {
             XLog.e("[windows] comando alla shell non inviato", e);
-            direct(taskId, token, bounds, what + " [diretto]");
+            fallback.run();
         }
     }
 

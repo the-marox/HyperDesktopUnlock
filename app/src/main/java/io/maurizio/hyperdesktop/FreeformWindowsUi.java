@@ -45,7 +45,9 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
  */
 final class FreeformWindowsUi {
 
-    static final String EXTRA_TASK = "task", EXTRA_BOUNDS = "bounds", EXTRA_DISPLAY = "display";
+    static final String EXTRA_TASK = "task", EXTRA_BOUNDS = "bounds", EXTRA_DISPLAY = "display", EXTRA_OP = "op";
+    /** Operazioni (EXTRA_OP): senza = porta ai limiti EXTRA_BOUNDS. */
+    static final String OP_MINIMIZE = "minimize";
     static final int RESULT_DONE = 1;
 
     private static final String CONTROLLER = "com.android.wm.shell.dagger.MultiTaskingControllerImpl";
@@ -217,6 +219,17 @@ final class FreeformWindowsUi {
         XLog.i("[windows] pulsante finestra del menu = minimizza sul monitor: " + n + " hook");
     }
 
+    /** Win+Giu' dal system_server: stessa strada del pulsante del menu. */
+    private static boolean minimizeTask(Object shell, int taskId) {
+        Object info = XposedHelpers.callMethod(XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository"),
+                "getMiuiFreeformTaskInfo", taskId);
+        if (info == null) {
+            XLog.i("[windows] task " + taskId + " non e' una finestra libera per la shell, niente minimizza");
+            return false;
+        }
+        return minimize(XposedHelpers.callMethod(info, "getTaskInfo"));
+    }
+
     private static boolean minimize(Object taskInfo) {
         Object token = XposedHelpers.getObjectField(taskInfo, "token");
         int taskId = XposedHelpers.getIntField(taskInfo, "taskId");
@@ -227,13 +240,13 @@ final class FreeformWindowsUi {
         try {
             Object transitions = XposedHelpers.getObjectField(ctl, "mTransitions");
             XposedHelpers.callMethod(transitions, "startTransition", TRANSIT_TO_BACK, wct, null);
-            XLog.i("[windows] menu: task " + taskId + " minimizzato");
+            XLog.i("[windows] shell: task " + taskId + " minimizzato");
             return true;
         } catch (Throwable t) {
             if (logged++ < 5) XLog.e("[windows] transizione per minimizzare non avviata, uso la coda", t);
         }
         XposedHelpers.callMethod(XposedHelpers.getObjectField(ctl, "mSyncQueue"), "queue", wct);
-        XLog.i("[windows] menu: task " + taskId + " minimizzato (coda)");
+        XLog.i("[windows] shell: task " + taskId + " minimizzato (coda)");
         return true;
     }
 
@@ -306,7 +319,8 @@ final class FreeformWindowsUi {
             final int taskId = i.getIntExtra(EXTRA_TASK, -1);
             final int displayId = i.getIntExtra(EXTRA_DISPLAY, -1);
             final Rect bounds = i.getParcelableExtra(EXTRA_BOUNDS);
-            if (taskId < 0 || bounds == null || bounds.isEmpty()) return;
+            final boolean minimize = OP_MINIMIZE.equals(i.getStringExtra(EXTRA_OP));
+            if (taskId < 0 || (!minimize && (bounds == null || bounds.isEmpty()))) return;
             final Object shell;
             final Object executor;
             try {
@@ -322,7 +336,8 @@ final class FreeformWindowsUi {
                 @Override public void run() {
                     int code = 0;
                     try {
-                        if (toBounds(shell, taskId, displayId, bounds)) code = RESULT_DONE;
+                        boolean ok = minimize ? minimizeTask(shell, taskId) : toBounds(shell, taskId, displayId, bounds);
+                        if (ok) code = RESULT_DONE;
                     } catch (Throwable t) {
                         if (logged++ < 5) XLog.e("[windows] spostamento dalla shell fallito", t);
                     } finally {
