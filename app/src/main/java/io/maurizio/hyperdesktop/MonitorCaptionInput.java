@@ -120,10 +120,17 @@ final class MonitorCaptionInput {
                 Object e = p.args.length > 0 ? p.args[0] : null;
                 if (e instanceof MotionEvent) {
                     try {
+                        MotionEvent me = (MotionEvent) e;
                         int d = (Integer) XposedHelpers.callMethod(e, "getDisplayId");
+                        if (d > 0 && active() && statusBarGesture(d, me)) {
+                            // gesto della tendina del monitor: la cornice non lo vede
+                            XposedHelpers.callMethod(p.thisObject, "finishInputEvent", e, false);
+                            p.setResult(null);
+                            return;
+                        }
                         eventDisplay = d;
                         if (d > 0) monitorEventAt = SystemClock.uptimeMillis();
-                    } catch (Throwable ignored) {}
+                    } catch (Throwable t) { if (logged++ < 5) XLog.e("[caption] evento del monitor non controllato", t); }
                 }
             }
         }).size();
@@ -193,6 +200,47 @@ final class MonitorCaptionInput {
         n += menuOnTaskDisplay(cl);
         XLog.i("[caption] cornice delle finestre sul monitor: " + n + " hook");
         Diag.mark("caption", n >= 6);
+    }
+
+    private static final StatusBarGestureFilter barFilter = new StatusBarGestureFilter();
+    /** Altezza della barra di stato per display (px), letta a ogni DOWN. */
+    private static final android.util.SparseIntArray barHeights = new android.util.SparseIntArray();
+    private static volatile Context shellContext;
+    private static int barLogged;
+
+    /**
+     * Un gesto che inizia nella barra di stato del monitor e' della tendina del monitor:
+     * non lo passiamo alla cornice. Il monitor di input della cornice riceve tutti gli
+     * eventi del display, e la shell rubava il puntatore o lavorava mentre la tendina
+     * scendeva: la tendina non scendeva o scattava all'inizio (segnalazione di mau,
+     * 20 dic. 2026, solo con la cornice sul monitor accesa).
+     */
+    private static boolean statusBarGesture(int d, MotionEvent e) {
+        int action = e.getActionMasked();
+        int bar = barHeights.get(d, -1);
+        if (bar < 0 || action == MotionEvent.ACTION_DOWN) {
+            bar = statusBarHeight(d);
+            if (bar <= 0) bar = fallbackBarHeight(d);
+            barHeights.put(d, bar);
+        }
+        boolean skip = barFilter.skip(d, action, e.getY(), bar);
+        if (skip && action == MotionEvent.ACTION_DOWN && barLogged++ < 5) {
+            XLog.i("[caption] gesto dalla barra di stato del display " + d + " (y=" + (int) e.getY() + " < " + bar + "): lasciato alla tendina");
+        }
+        return skip;
+    }
+
+    /** 48 dp con la densita' del monitor, se la shell non conosce la barra. */
+    private static int fallbackBarHeight(int d) {
+        try {
+            Context c = shellContext;
+            DisplayManager dm = c != null ? c.getSystemService(DisplayManager.class) : null;
+            android.view.Display disp = dm != null ? dm.getDisplay(d) : null;
+            if (disp == null) return 0;
+            android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+            disp.getRealMetrics(m);
+            return Math.round(48 * m.density);
+        } catch (Throwable t) { return 0; }
     }
 
     private static final String DISPLAY_INFO = PKG + "common.MultiTaskingDisplayInfo";
@@ -457,6 +505,7 @@ final class MonitorCaptionInput {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void ensureReceiver(Object controller, Context ctx, int displayId) {
+        shellContext = ctx;
         SparseArray sa = (SparseArray) XposedHelpers.getObjectField(controller, "mEventReceiversByDisplay");
         dropRemovedDisplays(sa, ctx);
         if (sa.indexOfKey(displayId) >= 0) return;
@@ -492,6 +541,8 @@ final class MonitorCaptionInput {
     private static void dispose(SparseArray<?> sa, int displayId) {
         Object r = sa.get(displayId);
         sa.remove(displayId);
+        barFilter.reset(displayId);
+        barHeights.delete(displayId);
         if (r != null) {
             try { XposedHelpers.callMethod(r, "dispose"); } catch (Throwable ignored) {}
             XLog.i("[caption] monitor della cornice rimosso per il display " + displayId);
