@@ -53,6 +53,10 @@ final class FreeformWindowsUi {
     /** Tipo di animazione di HyperOS per portare la finestra a un rettangolo (applyFreeformAvoidAnimation). */
     private static final int ANIM_TO_BOUNDS = 12;
 
+    private static final String ANIMATION = "com.android.wm.shell.multitasking.miuifreeform.MiuiFreeformModeAnimation";
+    private static final String REPOSITORY = "com.android.wm.shell.multitasking.common.taskmanager.MultiTaskingTaskRepository";
+    /** WindowManager.TRANSIT_TO_BACK. */
+    private static final int TRANSIT_TO_BACK = 4;
     private static final String CLICKS = "com.android.wm.shell.multitasking.miuimultiwinswitch.miuiwindowdecor.handlemenu.MiuiCaptionClickListener";
 
     private static ClassLoader cl;
@@ -81,6 +85,156 @@ final class FreeformWindowsUi {
             }
         });
         hookSplitButtons();
+        hookFreeformButton();
+        hookOrientation();
+        hookFirstScale();
+    }
+
+    /** Task info (MiuiFreeformModeTaskInfo) tra gli argomenti, null se non c'e'. */
+    private static Object infoArg(Object[] args) {
+        for (Object a : args) {
+            if (a != null && a.getClass().getSimpleName().equals("MiuiFreeformModeTaskInfo")) return a;
+        }
+        return null;
+    }
+
+    private static int displayOf(Object info) {
+        try {
+            Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
+            return ti != null ? XposedHelpers.getIntField(ti, "displayId") : -1;
+        } catch (Throwable t) { return -1; }
+    }
+
+    /**
+     * Finestre nuove "grandi come il telefono" (test 7): il modulo apre la finestra
+     * orizzontale (2304x1436 sul 4K), ma HyperOS la crede verticale
+     * (MiuiFreeFormStackInfo.isLandcapeFreeform=false); quando l'app e' pronta
+     * (onTaskStateChanged) MiuiFreeformModeAnimation.adjustFreeformOrientationIfNeed ->
+     * startFreeformOrientationChangeShellTransition la "ruota" ricalcolando scala e limiti
+     * con le misure del telefono: 1200x1920 al 61%. Sui display esterni il cambio di
+     * orientamento della finestra non parte: restano limiti e scala chiesti dal modulo.
+     */
+    private static void hookOrientation() {
+        Class<?> anim = XposedHelpers.findClassIfExists(ANIMATION, cl);
+        if (anim == null) return;
+        XC_MethodHook skip = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!ModuleState.enabled()) return;
+                Object info = infoArg(p.args);
+                if (info == null || displayOf(info) <= 0) return;
+                Class<?> r = ((java.lang.reflect.Method) p.method).getReturnType();
+                if (r == void.class) p.setResult(null);
+                else if (r == boolean.class) p.setResult(false);
+                else return;
+                if (orientationLogged++ < 5) XLog.i("[windows] rotazione della finestra di HyperOS saltata sul display " + displayOf(info) + " (" + p.method.getName() + ")");
+            }
+        };
+        int n = 0;
+        for (java.lang.reflect.Method m : anim.getDeclaredMethods()) {
+            String name = m.getName();
+            boolean target = name.equals("startFreeformOrientationChangeShellTransition")
+                    || name.equals("adjustFreeformOrientationIfNeed")
+                    || name.startsWith("lambda$startFreeformOrientationChangeShellTransition");
+            if (!target) continue;
+            boolean hasInfo = false;
+            for (Class<?> c : m.getParameterTypes()) if (c.getSimpleName().equals("MiuiFreeformModeTaskInfo")) hasInfo = true;
+            if (!hasInfo) continue;
+            try { de.robv.android.xposed.XposedBridge.hookMethod(m, skip); n++; } catch (Throwable ignored) {}
+        }
+        XLog.i("[windows] rotazione delle finestre sul monitor bloccata: " + n + " hook");
+    }
+    private static int orientationLogged;
+
+    /**
+     * La shell riceve le finestre nuove del monitor con la scala di HyperOS 0.7 (calcolata
+     * col telefono). La prima volta che una finestra del monitor entra nella sua lista,
+     * la rimettiamo a scala 1 agli stessi limiti col percorso di toBounds.
+     */
+    private static final java.util.Set<Integer> scaled = new java.util.HashSet<>();
+
+    private static void hookFirstScale() {
+        Class<?> repo = XposedHelpers.findClassIfExists(REPOSITORY, cl);
+        if (repo == null) return;
+        int n = de.robv.android.xposed.XposedBridge.hookAllMethods(repo, "addFreeformTaskToTop", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(final MethodHookParam p) {
+                if (!ModuleState.enabled() || !Prefs.freeformLaunch()) return;
+                Integer id = null;
+                for (Object a : p.args) if (a instanceof Integer) { id = (Integer) a; break; }
+                if (id == null || !scaled.add(id)) return;
+                final int taskId = id;
+                Looper looper = Looper.myLooper();
+                if (looper == null) return;
+                new Handler(looper).postDelayed(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            Object shell = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, cl), "getInstance");
+                            Object info = XposedHelpers.callMethod(XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository"),
+                                    "getMiuiFreeformTaskInfo", taskId);
+                            if (info == null) return;
+                            int d = displayOf(info);
+                            if (d <= 0) return;
+                            Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
+                            if (scaleOf(info, ti) == 1f) return;
+                            Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(ti, "configuration"), "windowConfiguration");
+                            Rect b = (Rect) XposedHelpers.callMethod(wc, "getBounds");
+                            if (b == null || b.isEmpty()) return;
+                            toBounds(shell, taskId, d, new Rect(b));
+                        } catch (Throwable t) { if (logged++ < 5) XLog.e("[windows] scala 1 della finestra nuova fallita", t); }
+                    }
+                }, 300);
+            }
+        }).size();
+        XLog.i("[windows] scala 1 per le finestre nuove del monitor: " + n + " hook");
+    }
+
+    /**
+     * Pulsante "finestra" del menu dei tre puntini: su una finestra gia' libera HyperOS
+     * non fa niente di visibile. Sul monitor diventa "minimizza": la finestra va in
+     * secondo piano con una transizione TO_BACK avviata dalla shell (come il clic sul
+     * dock), e torna dal dock o con Alt+Tab.
+     */
+    private static void hookFreeformButton() {
+        Class<?> clicks = XposedHelpers.findClassIfExists(CLICKS, cl);
+        if (clicks == null) return;
+        int n = de.robv.android.xposed.XposedBridge.hookAllMethods(clicks, "handleFreeformClicked", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!ModuleState.enabled()) return;
+                Object dc = null;
+                for (Object a : p.args) if (a != null && !(a instanceof android.view.View)) dc = a;
+                if (dc == null) return;
+                try {
+                    Object ti = XposedHelpers.getObjectField(dc, "mRunningTaskInfo");
+                    int d = XposedHelpers.getIntField(ti, "displayId");
+                    if (d <= 0) return;
+                    Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(ti, "configuration"), "windowConfiguration");
+                    if ((Integer) XposedHelpers.callMethod(wc, "getWindowingMode") != FreeformLaunch.WINDOWING_MODE_FREEFORM) return;
+                    if (!minimize(ti)) return;
+                    closeMenu(dc);
+                    p.setResult(null);
+                } catch (Throwable t) { if (logged++ < 5) XLog.e("[windows] minimizza dal menu fallito", t); }
+            }
+        }).size();
+        XLog.i("[windows] pulsante finestra del menu = minimizza sul monitor: " + n + " hook");
+    }
+
+    private static boolean minimize(Object taskInfo) {
+        Object token = XposedHelpers.getObjectField(taskInfo, "token");
+        int taskId = XposedHelpers.getIntField(taskInfo, "taskId");
+        Object wct = XposedHelpers.newInstance(XposedHelpers.findClass("android.window.WindowContainerTransaction", cl));
+        XposedHelpers.callMethod(wct, "reorder", token, false);
+        Object shell = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, cl), "getInstance");
+        Object ctl = XposedHelpers.callMethod(shell, "getMiuiFreeformModeController");
+        try {
+            Object transitions = XposedHelpers.getObjectField(ctl, "mTransitions");
+            XposedHelpers.callMethod(transitions, "startTransition", TRANSIT_TO_BACK, wct, null);
+            XLog.i("[windows] menu: task " + taskId + " minimizzato");
+            return true;
+        } catch (Throwable t) {
+            if (logged++ < 5) XLog.e("[windows] transizione per minimizzare non avviata, uso la coda", t);
+        }
+        XposedHelpers.callMethod(XposedHelpers.getObjectField(ctl, "mSyncQueue"), "queue", wct);
+        XLog.i("[windows] menu: task " + taskId + " minimizzato (coda)");
+        return true;
     }
 
     /**
