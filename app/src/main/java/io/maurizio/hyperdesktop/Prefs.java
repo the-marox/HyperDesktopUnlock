@@ -38,6 +38,8 @@ final class Prefs {
     static final String ACTION_COMMAND   = PKG + ".COMMAND";
     static final String EXTRA_CMD        = "cmd";
     static final String EXTRA_DIAG       = "diag";
+    /** system_server -> SystemUI: metti una finestra libera a un rettangolo (FreeformWindowsUi). */
+    static final String ACTION_WINDOW    = PKG + ".WINDOW";
 
     /** Interruttore generale (ModuleState): spento = gli hook non intervengono. */
     static final String K_ENABLED        = "module_enabled";
@@ -59,6 +61,8 @@ final class Prefs {
     static final String K_MODES_CACHE    = "modes_cache";   // solo l'app: modalita' viste sull'ultimo monitor
     static final String K_KEEP_AWAKE     = "keep_awake";
     static final String K_FIT_STATUS_BAR = "monitor_fit_status_bar";
+    static final String K_FREEFORM_LAUNCH = "monitor_freeform_launch";
+    static final String K_MONITOR_CAPTION = "monitor_window_caption";
     static final String K_AUTO_DIM       = "monitor_auto_dim";
     static final String K_DIM_MAX        = "monitor_dim_max";   // "10".."90" (%), assente = DIM_DEFAULT
     static final String K_MONITOR_NITS   = "monitor_max_nits";  // vuoto = sconosciuta (curva relativa)
@@ -77,6 +81,8 @@ final class Prefs {
     static final boolean D_KEEP_AWAKE    = false;
     static final boolean D_FIT_STATUS_BAR = false;   // sperimentale: spento finche' non e' provato
     static final boolean D_AUTO_DIM      = false;
+    static final boolean D_FREEFORM_LAUNCH = false;   // sperimentale
+    static final boolean D_MONITOR_CAPTION = false;   // sperimentale (SystemUI)
 
     /**
      * Densita': chiave assente = non toccare; 0 = predefinita del monitor;
@@ -167,6 +173,8 @@ final class Prefs {
         return Math.max(SENS_MIN, Math.min(SENS_MAX, v));
     }
     static int     density()       { return integer(K_DENSITY, DENSITY_INVALID); }
+    static boolean monitorCaption() { return bool(K_MONITOR_CAPTION, D_MONITOR_CAPTION); }
+    static boolean freeformLaunch() { return bool(K_FREEFORM_LAUNCH, D_FREEFORM_LAUNCH); }
     static boolean autoDim()       { return bool(K_AUTO_DIM, D_AUTO_DIM); }
     static final int NITS_MIN = 100, NITS_MAX = 2000;
     /** Luminosita' massima dichiarata del monitor; 0 = non impostata o fuori intervallo. */

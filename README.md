@@ -27,6 +27,10 @@ Dell S2725QC over USB-C (DisplayPort Alt Mode).
   black), with a real system pointer, tap to click, two-finger scroll and right click.
   Without a physical keyboard, the on-screen **keyboard appears on the phone** below the touchpad.
 - **Quick Settings tiles**: *Monitor* (Computer ↔ Mirroring without unplugging) and *Touchpad*.
+- Experimental (1.14): **apps in floating windows on the monitor**, at full size, with
+  HyperOS's own window frame working with the mouse: free resizing from corners and
+  edges, side-by-side windows by dragging them to the screen edges or with Win+Arrow,
+  minimize, full screen. See [Floating windows](#floating-windows-on-the-monitor-experimental).
 - A **diagnostics report** in the settings app, ready to paste into a GitHub issue.
 
 Pair it with a secondary-display launcher such as
@@ -36,12 +40,11 @@ taskbar, app switching and Back/Home buttons on the monitor.
 
 ## What you don't get (yet)
 
-- **AOSP desktop window decorations** (title bar, free resizing, snapping).
-  Xiaomi's SystemUI does not expose them, and forcing the framework gates
-  crashed SystemUI on HyperOS 4 beta with no benefit.
-- **Resizable windows.** HyperOS can only turn apps into its fixed-size,
-  phone-shaped "floating windows", so apps run full screen on the monitor.
-  (The experimental code for both is in the project history, tag `v1.4.1`.)
+- **AOSP desktop window decorations** (AOSP title bar). Xiaomi's SystemUI does
+  not expose them, and forcing the framework gates crashed SystemUI on HyperOS 4
+  beta with no benefit (that code is in the project history, tag `v1.4.1`). Since
+  1.14 the module makes HyperOS's own floating windows work on the monitor instead
+  (experimental options, off by default).
 - A launcher on the monitor. HyperOS Home is single-display; use SmartDock/Taskbar.
 
 ---
@@ -65,6 +68,7 @@ places. The module hooks each one (see `app/src/main/java/.../`):
 | `DesktopSession` | system_server | The monitor keeps its default density (tiny UI on a 4K screen), can run at the wrong resolution/refresh, and the screen timeout can turn it off while you read | On connect, applies the monitor **density** (`setForcedDisplayDensityForUser`, like `wm density`), **logical resolution** (`setForcedDisplaySize`, like `wm size`) and, best-effort, **refresh rate** (`Display.setUserPreferredDisplayMode`, only choosing a mode the monitor actually reports — never a made-up one, so it can't blank the screen) chosen in the settings, each only if it differs from the current value; and, if enabled, holds a screen wake lock while the desktop is active. Changing any of them in the settings app triggers a signature-protected broadcast so system_server applies it at once |
 | `AltTabHooks` | system_server | Alt+Tab is handled by the HyperOS launcher, which lives only on the phone: on the monitor it does nothing | Intercepts Alt+Tab at `InputManagerService.interceptKeyBeforeQueueing` **only** while a desktop display is active and has focus. While you hold Alt, a Windows-style preview bar of the open apps is drawn on the monitor (`SwitcherOverlay`, added from system_server); Tab moves the highlight, Alt+Shift+Tab the other way, and the app is switched when you release Alt. The bar can be turned off, then each Tab switches instantly. If the bar can't be drawn the module falls back to instant switching. On the phone, Alt+Tab is untouched |
 | `DesktopShortcuts` | system_server | HyperOS screenshots only capture the phone display; no way to move apps between displays from the keyboard | More keyboard shortcuts at the same input hook as Alt+Tab, only while a desktop display is active (see *Keyboard shortcuts*). Monitor screenshots use `DisplayManagerInternal.systemScreenshot(displayId)` and are handed over a pipe to the module app (`ShotProvider`, protected by `INTERACT_ACROSS_USERS_FULL`), which saves them through MediaStore to `Pictures/Screenshots` (MediaProvider refuses to open files for writing to system_server). When a Win combination is consumed, the Win key-up is consumed too, so the system/dock does not treat it as "Win pressed alone" |
+| `FreeformLaunch`, `MonitorCaptionInput`, `FreeformWindows`, `FreeformWindowsUi`, `FreeformResize`, `FreeformSnap` | system_server + SystemUI | HyperOS opens apps full screen on the monitor, and its floating-window code (`Miui-WindowManager-Shell`) listens to the window frame and measures the screen only on the phone display: windows shrink to 70%, menus open on the phone, drops land in the phone's area, resizing keeps the phone's proportions, and floating windows are always on top | Opens apps in a window on the monitor at full size (`LaunchParamsController.calculate`); adds the frame's input listener for the monitor and answers HyperOS's screen measures with the monitor's during monitor gestures; moves, resizes, maximizes and minimizes windows through the SystemUI shell's own transitions (ordered broadcast from system_server for Win+Arrow); replaces the scale-only resize with free bounds on the monitor; snaps windows dropped at the edges; keeps monitor windows out of the always-on-top layer (`Task.setAlwaysOnTop`) |
 | `SettingsHooks` | Settings | The hidden AOSP *External displays* page crashes in `DisplayTopologyPreferenceController` (lateinit `paneContent` never set by the miuix adapter) | Marks that controller unavailable so the page renders |
 
 Settings are written by the module app (`SettingsActivity`) and read by the
@@ -152,6 +156,8 @@ update renamed something) — please include that line in bug reports.
 | Keep apps below the monitor's status bar (experimental) | off | For apps that draw under the monitor's status bar (e.g. a browser's tab strip). App windows on the monitor start below the bar; full-screen video is unaffected. Applies to apps opened afterwards |
 | Dim the monitor with the light sensor | off | Software dimming of the monitor driven by the phone's ambient light sensor (Android can't change a monitor's backlight). *Maximum dimming in the dark* (10–90%, default 50%) sets how dark it gets. Paused automatically while HDR content is on the monitor |
 | Monitor maximum brightness (nits) | empty | Optional SDR peak brightness from the monitor's spec sheet. When set, auto-dim targets a real brightness (≈50 nits in the dark, ≈130 indoors, up to 400 in daylight), so brighter monitors are dimmed more; still capped by *Maximum dimming in the dark*. Keep the monitor's own brightness at 100% |
+| Open apps in a window on the monitor (experimental) | off | Apps you open on the monitor start in a floating window (60% × 75% of the monitor, full size) instead of full screen. Not for the dock and games. Applies to apps opened afterwards. See [Floating windows](#floating-windows-on-the-monitor-experimental) |
+| Window frame works with the mouse on the monitor (experimental) | off | Makes HyperOS's window frame respond on the monitor (three dots menu, top bar, bottom handle, resizing). Changes SystemUI: if something goes wrong, turn it off and reconnect the monitor |
 | Desktop keyboard shortcuts | on | Alt+Tab and all the shortcuts below |
 | Alt+Tab preview bar | on | Hold Alt for a Windows-style bar of the open apps; off = switch instantly on each Tab |
 
@@ -191,6 +197,28 @@ system's pointer speed. The black screen shows a hint of the gestures for
 | **Win+Backspace** | Back, on the monitor |
 | **Win+1 … 9** | Bring the Nth app open on the monitor to the front |
 | **Win+P** | Turn the phone screen on/off |
+| **Win+Left / Win+Right** | Floating window on the left / right half of the monitor |
+| **Win+Up** | Maximize the floating window (frame still visible); again for full screen. On a half: top quarter |
+| **Win+Down** | One step back (full screen → maximized → the window as it was); on a normal window: minimize (it comes back from the dock or with Alt+Tab). On a half: bottom quarter |
+
+### Floating windows on the monitor (experimental)
+
+With *Open apps in a window on the monitor* and *Window frame works with the mouse
+on the monitor* on, apps open on the monitor in HyperOS floating windows and behave
+like desktop windows:
+
+- **Move** by the bar above the window. Drag it to the **top** for full screen, to the
+  **left or right edge** for half of the screen, near a **corner** for a quarter (a
+  light rectangle shows where it will go).
+- **Resize** from the bottom corners or from the left, right and bottom edges, freely
+  (HyperOS on the phone keeps the proportions); the app redraws while you drag.
+- **Click** a window to bring it to the front. Windows on the monitor are not
+  "always on top" like HyperOS floating windows on the phone, so a full-screen app can
+  come over them too, and a click on the empty desktop leaves them where they are.
+- **Three dots menu**: the split buttons put the window on the left / right half, the
+  window button minimizes it, full screen works as on the phone.
+- **Win+Arrow** keys: see the table above.
+- Unplugging the monitor: windows that would end up off the phone screen become full screen.
 
 To go back to mirroring just pick *Mirroring* in the dialog (or clear the
 saved choice in Settings → *External displays*, reachable via
@@ -342,9 +370,11 @@ nero, un dito muove il puntatore, un tocco fa clic, due dita scorrono. Dalla
 1.10 senza tastiera fisica la tastiera a schermo compare sul telefono, ci sono
 i riquadri rapidi *Monitor* (Computer ↔ Mirroring) e *Touchpad*, e nelle
 impostazioni c'è un report diagnostico da allegare alle segnalazioni. Le finestre
-ridimensionabili in stile AOSP non sono disponibili su questa build: Xiaomi
-non le espone e le finestre "mobili" di HyperOS hanno dimensione fissa. Dalla
-1.11 allargando o stringendo due dita sul touchpad si fa lo zoom (Ctrl+rotella,
+in stile AOSP non sono disponibili su questa build, ma dalla 1.14 (due opzioni
+sperimentali, spente di default) le app sul monitor si aprono nelle finestre mobili
+di HyperOS a grandezza piena: si ridimensionano liberamente da angoli e lati, si
+affiancano trascinandole ai bordi o con Win+frecce, si minimizzano e vanno a tutto
+schermo. Dalla 1.11 allargando o stringendo due dita sul touchpad si fa lo zoom (Ctrl+rotella,
 nelle app che lo supportano, come i browser).
 
 Se il testo dalla tastiera fisica non compare nelle app sul monitor finché non

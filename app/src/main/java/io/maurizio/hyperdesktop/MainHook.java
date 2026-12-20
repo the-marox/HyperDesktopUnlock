@@ -29,6 +29,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 safe("gate",          () -> ExternalDisplayGate.hook(lp));
                 safe("stock-home",    () -> SecondaryHomeHooks.hook(lp));
                 safe("monitor-insets", () -> MonitorInsets.hook(lp));
+                safe("freeform",      () -> FreeformLaunch.hook(lp));
                 safe("desktop-flags", () -> DesktopModeHooks.hook(lp, "system_server"));
                 safe("mirror-guard",  () -> SettingsGuardHooks.hook(lp));
                 safe("mirror-policy", () -> MirrorPolicyHooks.hook(lp));
@@ -41,6 +42,8 @@ public class MainHook implements IXposedHookLoadPackage {
                 safe("desktop-flags", () -> DesktopModeHooks.hook(lp, "systemui"));
                 safe("dialog",        () -> ConnectDialogHooks.hook(lp));
                 safe("auto-launch",   () -> LauncherHooks.hook(lp));
+                safe("caption",       () -> MonitorCaptionInput.hook(lp));
+                safe("windows-ui",    () -> FreeformWindowsUi.hook(lp));
                 safe("mirror-trace",  () -> SettingsGuardHooks.traceSystemUi(lp));
                 safe("report",        () -> ModuleControl.hookSystemUi(lp));
                 Prefs.warmUp();

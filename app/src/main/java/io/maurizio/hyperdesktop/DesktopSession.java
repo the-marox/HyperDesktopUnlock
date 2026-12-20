@@ -61,6 +61,8 @@ final class DesktopSession {
             @Override public void run() {
                 registerApplyReceiver();
                 MonitorInsets.refresh();
+                FreeformLaunch.refresh();
+                FreeformWindows.refresh(displayId);
                 setKeepAwake(Prefs.keepAwake());
             }
         });
@@ -68,6 +70,7 @@ final class DesktopSession {
             @Override public void run() {
                 if (ExternalDisplayGate.externalId == displayId) {
                     applyDisplayConfig(displayId);
+                    FreeformWindows.refresh(displayId);   // barra di stato con la densita' finale
                     MonitorDimmer.sync();   // dopo la configurazione: il velo prende la misura finale
                 }
             }
@@ -78,6 +81,7 @@ final class DesktopSession {
         AltTabHooks.handler().post(new Runnable() {
             @Override public void run() { setKeepAwake(false); MonitorDimmer.stop(); }
         });
+        FreeformWindows.onMonitorRemoved();
     }
 
     // ------------------------------------------------------------------
@@ -92,6 +96,8 @@ final class DesktopSession {
                 @Override public void onReceive(Context c, Intent i) {
                     Prefs.refresh();
                     MonitorInsets.refresh();
+                    FreeformLaunch.refresh();
+                    FreeformWindows.refresh(ExternalDisplayGate.externalId);
                     if (!ExternalDisplayGate.present) {   // valgono al prossimo collegamento
                         setKeepAwake(false);              // e un wakelock rimasto non deve restare
                         MonitorDimmer.stop();
@@ -167,8 +173,16 @@ final class DesktopSession {
             int initial = intCall(wm, "getInitialDisplayDensity", displayId);
             if (dpi == 0) {
                 if (base > 0 && base == initial) return;
-                XposedHelpers.callMethod(wm, "clearForcedDisplayDensityForUser", displayId, USER_CURRENT);
-                XLog.i("[session] densita' del display " + displayId + " -> nativa (" + initial + " dpi)");
+                // Come per la risoluzione: su HyperOS azzerare la forzatura
+                // (clearForcedDisplayDensity) fa ripiegare il monitor sulla densita' del
+                // telefono (prove di dicembre 2026: 520 dpi invece dei 223 nativi). Si
+                // impone quindi esplicitamente la densita' nativa del monitor.
+                if (initial >= Prefs.DENSITY_MIN && initial <= Prefs.DENSITY_MAX) {
+                    XposedHelpers.callMethod(wm, "setForcedDisplayDensityForUser", displayId, initial, USER_CURRENT);
+                } else {
+                    XposedHelpers.callMethod(wm, "clearForcedDisplayDensityForUser", displayId, USER_CURRENT);
+                }
+                XLog.i("[session] densita' del display " + displayId + ": " + base + " -> nativa (" + initial + " dpi)");
             } else {
                 if (base == dpi) return;
                 XposedHelpers.callMethod(wm, "setForcedDisplayDensityForUser", displayId, dpi, USER_CURRENT);
