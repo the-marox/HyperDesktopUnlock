@@ -9,6 +9,10 @@
     <uses-permission android:name="${applicationId}.permission.APPLY_SETTINGS" />
     <!-- Solo l'app (SettingsActivity) la usa, per il controllo aggiornamenti su GitHub -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Notifica di nuova versione (opzione dell'app, spenta di default) e controllo
+         periodico che sopravvive al riavvio (JobScheduler con setPersisted) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Il pacchetto usato fino alla 1.12.7: l'app avvisa se e' ancora installato -->
     <queries>
         <package android:name="io.maurizio.hyperdesktop" />
@@ -80,6 +84,12 @@
                 android:name="android.service.quicksettings.TOGGLEABLE_TILE"
                 android:value="true" />
         </service>
+
+        <!-- Controllo aggiornamenti periodico, solo se l'utente attiva la notifica -->
+        <service
+            android:name=".UpdateJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Salva gli screenshot del monitor per conto di system_server.
              INTERACT_ACROSS_USERS_FULL: le app di terze parti non possono

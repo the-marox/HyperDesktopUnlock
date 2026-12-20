@@ -103,6 +103,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           missing=""
@@ -118,7 +119,8 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > hyperdesktop-release.jks
           printf 'storeFile=hyperdesktop-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
-          gradle --no-daemon assembleRelease
+          # tag nell'app (BuildConfig.RELEASE_TAG) per il controllo aggiornamenti
+          RELEASE_TAG="${REF_NAME#release/}" gradle --no-daemon assembleRelease
       # Pulizia sempre, anche se la build fallisce: nessun materiale di firma
       # resta sul runner prima di upload e publish.
       - name: Remove keystore

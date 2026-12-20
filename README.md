@@ -32,6 +32,9 @@ Dell S2725QC over USB-C (DisplayPort Alt Mode).
   edges, side-by-side windows by dragging them to the screen edges or with Win+Arrow,
   minimize, full screen. See [Floating windows](#floating-windows-on-the-monitor-experimental).
 - A **diagnostics report** in the settings app, ready to paste into a GitHub issue.
+- **Update check** (1.15): the settings app shows a banner when a newer version is on
+  GitHub, with *Download APK* and *What's new*, plus a *Check for updates now* button and an
+  optional notification.
 
 Pair it with a secondary-display launcher such as
 [SmartDock](https://github.com/axel358/smartdock) (recommended, works very
@@ -160,6 +163,8 @@ update renamed something) — please include that line in bug reports.
 | Window frame works with the mouse on the monitor (experimental) | off | Makes HyperOS's window frame respond on the monitor (three dots menu, top bar, bottom handle, resizing). Changes SystemUI: if something goes wrong, turn it off and reconnect the monitor |
 | Desktop keyboard shortcuts | on | Alt+Tab and all the shortcuts below |
 | Alt+Tab preview bar | on | Hold Alt for a Windows-style bar of the open apps; off = switch instantly on each Tab |
+| Notify me about new versions | off | Checks GitHub Releases about twice a day in the background and shows a notification when a new version is out (asks for the notification permission). The app always checks when you open it and shows a banner at the top |
+| Include test builds | off | Also report pre-releases (`-testN` builds), not only stable versions |
 
 If *Show on-screen keyboard* is on while you use a physical keyboard, the
 Keyboard section shows a warning with a **Turn it off** button (see
@@ -375,7 +380,9 @@ sperimentali, spente di default) le app sul monitor si aprono nelle finestre mob
 di HyperOS a grandezza piena: si ridimensionano liberamente da angoli e lati, si
 affiancano trascinandole ai bordi o con Win+frecce, si minimizzano e vanno a tutto
 schermo. Dalla 1.11 allargando o stringendo due dita sul touchpad si fa lo zoom (Ctrl+rotella,
-nelle app che lo supportano, come i browser).
+nelle app che lo supportano, come i browser). Dalla 1.15 l'app avvisa quando su
+GitHub c'è una versione più recente (riquadro in alto con *Scarica APK*, pulsante
+*Controlla aggiornamenti ora* e notifica facoltativa, spenta di default).
 
 Se il testo dalla tastiera fisica non compare nelle app sul monitor finché non
 blocchi e sblocchi il telefono (Canc e Backspace funzionano, le lettere no),

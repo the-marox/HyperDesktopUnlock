@@ -73,8 +73,8 @@
     <string name="section_updates">Aggiornamenti</string>
     <string name="updates_checking">Controllo aggiornamenti…</string>
     <string name="updates_latest">Hai l\'ultima versione (v%1$s).</string>
-    <string name="updates_available">Aggiornamento disponibile: %1$s — tocca per aprire le Release.</string>
-    <string name="updates_error">Impossibile controllare gli aggiornamenti — tocca per aprire le Release.</string>
+    <string name="updates_available">Aggiornamento disponibile: %1$s</string>
+    <string name="updates_error">Impossibile raggiungere GitHub per controllare gli aggiornamenti.</string>
 
     <string name="touchpad_back_title">Gesto indietro sul touchpad</string>
     <string name="touchpad_back_summary">Scorri dal bordo sinistro o destro del telefono verso il centro per tornare indietro sul monitor, come sul telefono. Disattivalo se ti intralcia quando muovi il puntatore partendo dai bordi.</string>
@@ -108,4 +108,17 @@
     <string name="freeform_launch_summary">Le app aperte sul monitor partono in una finestra mobile invece che a schermo intero, a grandezza piena (HyperOS le ridurrebbe al 70%). Con Win+frecce sistemi le finestre. Vale per le app aperte dopo averlo attivato.</string>
     <string name="monitor_caption_title">Cornice delle finestre col mouse sul monitor (sperimentale)</string>
     <string name="monitor_caption_summary">Fa rispondere la cornice delle finestre di HyperOS sul monitor: menu dei tre puntini, trascinamento dalla barra in alto, maniglia in basso, ridimensionamento dai bordi. HyperOS ascolta la cornice solo sullo schermo del telefono; questa opzione aggiunge lo stesso ascolto per il monitor. Interviene su SystemUI: se qualcosa non va, spegnila e ricollega il monitor.</string>
+    <string name="updates_installed">Installata: v%1$s</string>
+    <string name="updates_download">Scarica APK</string>
+    <string name="updates_open_page">Novità</string>
+    <string name="updates_check_now">Controlla aggiornamenti ora</string>
+    <string name="updates_last_check">Ultimo controllo: %1$s.</string>
+    <string name="updates_notify_title">Avvisami delle nuove versioni</string>
+    <string name="updates_notify_summary">Controlla GitHub circa due volte al giorno in background e mostra una notifica quando esce una nuova versione. Android chiederà il permesso per le notifiche.</string>
+    <string name="updates_pre_title">Includi le build di test</string>
+    <string name="updates_pre_summary">Segnala anche le pre-release (build di test come v1.14.1-test1), non solo le versioni stabili.</string>
+    <string name="updates_channel">Aggiornamenti dell\'app</string>
+    <string name="updates_notif_title">Disponibile HyperDesktop Unlock %1$s</string>
+    <string name="updates_notif_text">Hai la v%1$s. Tocca per vedere l\'aggiornamento.</string>
+    <string name="updates_notif_denied">Le notifiche non sono consentite per questa app, quindi l\'avviso aggiornamenti resta spento.</string>
 </resources>

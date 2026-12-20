@@ -18,8 +18,13 @@ android {
         applicationId 'io.github.the_marox.hyperdesktop'
         minSdk 31
         targetSdk 35
-        versionCode 246
-        versionName '1.14.0'
+        versionCode 247
+        versionName '1.15.0'
+        // Tag della release costruita dalla CI (es. "v1.15.0-test1"), vuoto nelle altre build:
+        // il controllo aggiornamenti distingue cosi' le build di test dalla stabile.
+        def releaseTag = System.getenv('RELEASE_TAG') ?: ''
+        if (!(releaseTag ==~ /v[0-9][0-9A-Za-z.\-]*/)) releaseTag = ''
+        buildConfigField 'String', 'RELEASE_TAG', '"' + releaseTag + '"'
     }
 
     signingConfigs {
