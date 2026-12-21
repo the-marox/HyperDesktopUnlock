@@ -53,7 +53,7 @@ final class FreeformResize {
     private static final int ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2;
     private static final long RESIZE_EVERY_MS = 40;
     /** Bordi sensibili sul monitor, in dp: fuori dalla finestra, dentro, e la maniglia in basso. */
-    private static final int EDGE_OUT_DP = 10, EDGE_IN_DP = 2, HANDLE_GAP_DP = 60;
+    private static final int EDGE_OUT_DP = 10, EDGE_IN_DP = 4, HANDLE_GAP_DP = 60;
     /** Lato minimo, come la misura minima predefinita dei task di Android (220 dp). */
     private static final int MIN_SIDE_DP = 220;
 
@@ -90,19 +90,28 @@ final class FreeformResize {
                 }
             }
         }).size();
-        Class<?> info = XposedHelpers.findClassIfExists(TASK_INFO, cl);
+        // La classe delle informazioni sulla finestra non sta nel pacchetto miuifreeform
+        // (1.14.0-1.15.1: "free-resize MISSING", niente lati): la prendiamo dal terzo
+        // parametro di handleResize, cosi' il pacchetto non conta.
+        Class<?> info = taskInfoClass(handler);
+        int edgeHooks = 0;
         if (info != null) {
-            n += XposedBridge.hookAllMethods(info, "isWithinDragResizeRegion", new XC_MethodHook() {
+            XC_MethodHook within = new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) {
                     if (Boolean.TRUE.equals(p.getResult()) || p.args.length < 3 || !ModuleState.enabled()) return;
                     try {
                         if (edges(p.thisObject, p.args[0], p.args[1], p.args[2]) != 0) p.setResult(true);
                     } catch (Throwable t) { if (logged++ < 5) XLog.e("[resize] bordi della finestra non controllati", t); }
                 }
-            }).size();
-            for (java.lang.reflect.Method m : info.getDeclaredMethods()) {
+            };
+            for (java.lang.reflect.Method m : methods(info, "isWithinDragResizeRegion")) {
+                if (m.getParameterTypes().length != 3) continue;
+                XposedBridge.hookMethod(m, within);
+                edgeHooks++;
+            }
+            for (java.lang.reflect.Method m : methods(info, "setCtrlType")) {
                 Class<?>[] pt = m.getParameterTypes();
-                if (!m.getName().equals("setCtrlType") || pt.length != 2 || pt[0] != float.class) continue;
+                if (pt.length != 2 || pt[0] != float.class) continue;
                 XposedBridge.hookMethod(m, new XC_MethodHook() {
                     @Override protected void afterHookedMethod(MethodHookParam p) {
                         if (!ModuleState.enabled()) return;
@@ -112,11 +121,31 @@ final class FreeformResize {
                         } catch (Throwable t) { if (logged++ < 5) XLog.e("[resize] lato del ridimensionamento non impostato", t); }
                     }
                 });
-                n++;
+                edgeHooks++;
             }
         }
-        XLog.i("[resize] ridimensionamento libero sul monitor: " + n + " hook");
+        n += edgeHooks;
+        XLog.i("[resize] ridimensionamento libero sul monitor: " + n + " hook ("
+                + (info != null ? info.getName() : "classe delle finestre non trovata") + ", " + edgeHooks + " per i lati)");
         Diag.mark("free-resize", n >= 3);
+    }
+
+    /** Classe MiuiFreeformModeTaskInfo: terzo parametro di handleResize, o per nome. */
+    private static Class<?> taskInfoClass(Class<?> handler) {
+        if (handler != null) for (java.lang.reflect.Method m : handler.getDeclaredMethods()) {
+            Class<?>[] pt = m.getParameterTypes();
+            if (m.getName().equals("handleResize") && pt.length == 5 && pt[2].getSimpleName().equals("MiuiFreeformModeTaskInfo")) return pt[2];
+        }
+        return XposedHelpers.findClassIfExists(TASK_INFO, cl);
+    }
+
+    /** Metodi con quel nome nella classe e nelle sue superclassi. */
+    private static java.util.List<java.lang.reflect.Method> methods(Class<?> c, String name) {
+        java.util.List<java.lang.reflect.Method> out = new java.util.ArrayList<>();
+        for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
+            for (java.lang.reflect.Method m : k.getDeclaredMethods()) if (m.getName().equals(name)) out.add(m);
+        }
+        return out;
     }
 
     /** Bordi sotto il puntatore per una finestra del monitor; 0 sul telefono o fuori. */
