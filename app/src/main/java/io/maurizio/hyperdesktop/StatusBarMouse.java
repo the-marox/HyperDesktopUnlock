@@ -63,6 +63,7 @@ final class StatusBarMouse {
         if (ctl != null) {
             n += XposedBridge.hookAllMethods(ctl, "createMouseClickListener", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (!controllers.contains(p.thisObject)) controllers.add(p.thisObject);
                     Object r = p.getResult();
                     if (r != null) {
                         try { hookListenerClass(r.getClass()); }
@@ -71,6 +72,9 @@ final class StatusBarMouse {
                 }
             }).size();
         }
+
+        // 3. il display su cui aprire tendina e centro di controllo (vedi recordDisplay)
+        n += hookShadeDisplay(cl);
 
         // 2. niente capsula scura sul monitor
         Class<?> hover = XposedHelpers.findClassIfExists(HOVER, cl);
@@ -91,6 +95,77 @@ final class StatusBarMouse {
         }
         XLog.i("[statusbar] barra di stato del monitor col mouse: " + n + " hook");
         Diag.mark("statusbar-mouse", n > 0);
+    }
+
+    private static final String STATUS_BAR_VIEW = PKG + "PhoneStatusBarView";
+    /** Controller delle barre di stato (uno per display), raccolti alla creazione del listener. */
+    private static final java.util.List<Object> controllers = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Ultimo display registrato da noi per la tendina (0 = telefono). */
+    private static volatile int recorded;
+    private static long lastDown = -1;
+    private static int recordLogged;
+
+    /**
+     * Tendina e centro di controllo (stessa finestra, NotificationShadeWindowView) si
+     * aprono sul display di StatusBarTouchShadeDisplayPolicy.currentDisplayId, scritto solo
+     * da PhoneStatusBarViewController.dispatchEventToShadeDisplayPolicy: lo chiama il
+     * listener del mouse al rilascio, non il percorso normale della barra
+     * (MiuiStatusBarTouchHandler). Saltando il listener (punto 1) la tendina finiva sul
+     * telefono (test5). Allo DOWN sulla barra di un display esterno registriamo quel
+     * display; allo DOWN sulla barra del telefono, se avevamo registrato il monitor,
+     * rimettiamo il telefono.
+     */
+    private static int hookShadeDisplay(ClassLoader cl) {
+        Class<?> view = XposedHelpers.findClassIfExists(STATUS_BAR_VIEW, cl);
+        if (view == null) { XLog.i("[statusbar] PhoneStatusBarView non trovata"); return 0; }
+        XC_MethodHook down = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (p.args.length == 0 || !(p.args[0] instanceof android.view.MotionEvent)) return;
+                android.view.MotionEvent e = (android.view.MotionEvent) p.args[0];
+                if (e.getActionMasked() != android.view.MotionEvent.ACTION_DOWN) return;
+                synchronized (StatusBarMouse.class) {
+                    if (e.getDownTime() == lastDown) return;   // intercept + touch dello stesso gesto
+                    lastDown = e.getDownTime();
+                }
+                try { recordDisplay(p.thisObject, e); }
+                catch (Throwable t) { if (logged++ < 5) XLog.e("[statusbar] display della tendina non registrato", t); }
+            }
+        };
+        int n = 0;
+        for (String name : new String[] { "onInterceptTouchEvent", "onTouchEvent" }) {
+            Method m = XposedHelpers.findMethodExactIfExists(view, name, android.view.MotionEvent.class);
+            if (m != null) { XposedBridge.hookMethod(m, down); n++; }
+        }
+        XLog.i("[statusbar] display della tendina dal tocco sulla barra: " + n + " hook");
+        return n;
+    }
+
+    private static void recordDisplay(Object view, android.view.MotionEvent e) {
+        if (!ModuleState.enabled()) return;
+        int d = e.getDisplayId();
+        if (d == 0 && recorded == 0) return;   // telefono: HyperOS com'e'
+        Object ctl = controllerOf(view);
+        if (ctl == null) {
+            if (recordLogged++ < 3) XLog.i("[statusbar] controller della barra del display " + d + " sconosciuto");
+            return;
+        }
+        try { XposedHelpers.callMethod(ctl, "dispatchEventToShadeDisplayPolicy", e); }
+        catch (Throwable t) {
+            XposedHelpers.callStaticMethod(ctl.getClass(), "access$dispatchEventToShadeDisplayPolicy", ctl, e);
+        }
+        recorded = d;
+        if (recordLogged++ < 6) XLog.i("[statusbar] tendina e centro di controllo sul display " + d);
+    }
+
+    /** Il controller la cui view e' la barra toccata. */
+    private static Object controllerOf(Object view) {
+        for (Object c : controllers) {
+            try {
+                Object v = XposedHelpers.getObjectField(c, "mView");
+                if (v == view) return c;
+            } catch (Throwable ignored) {}
+        }
+        return null;
     }
 
     /** onTouch(View, MotionEvent) della classe del listener: false fuori dal display 0. */
