@@ -35,6 +35,9 @@ Dell S2725QC over USB-C (DisplayPort Alt Mode).
 - **Update check** (1.15): the settings app shows a banner when a newer version is on
   GitHub, with *Download APK* and *What's new*, plus a *Check for updates now* button and an
   optional notification.
+- **Status bar on the monitor with a mouse** (1.15.1): click or drag down from the monitor's
+  status bar opens notifications (left part) or the control center (right part) **on the
+  monitor**, and the phone's shade still opens on the phone.
 
 Pair it with a secondary-display launcher such as
 [SmartDock](https://github.com/axel358/smartdock) (recommended, works very
@@ -382,7 +385,9 @@ affiancano trascinandole ai bordi o con Win+frecce, si minimizzano e vanno a tut
 schermo. Dalla 1.11 allargando o stringendo due dita sul touchpad si fa lo zoom (Ctrl+rotella,
 nelle app che lo supportano, come i browser). Dalla 1.15 l'app avvisa quando su
 GitHub c'è una versione più recente (riquadro in alto con *Scarica APK*, pulsante
-*Controlla aggiornamenti ora* e notifica facoltativa, spenta di default).
+*Controlla aggiornamenti ora* e notifica facoltativa, spenta di default). Dalla 1.15.1
+la barra di stato del monitor funziona col mouse: tirandola giù (o con un clic) si aprono
+sul monitor le notifiche (parte sinistra) o il centro di controllo (parte destra).
 
 Se il testo dalla tastiera fisica non compare nelle app sul monitor finché non
 blocchi e sblocchi il telefono (Canc e Backspace funzionano, le lettere no),
