@@ -14,7 +14,7 @@ package io.maurizio.hyperdesktop;
  * la tendina del monitor non scendeva o scattava all'inizio (dic. 2026).
  *
  * Logica pura (niente Android): un gesto e' DOWN ... UP/CANCEL; i movimenti del
- * mouse senza tasto premuto (hover) si ignorano solo dentro la barra.
+ * mouse senza tasto premuto (hover) passano sempre.
  * Un display alla volta per chiave; non thread-safe (thread principale della shell).
  */
 final class StatusBarGestureFilter {
@@ -48,7 +48,10 @@ final class StatusBarGestureFilter {
             case ACTION_HOVER_MOVE:
             case ACTION_HOVER_ENTER:
             case ACTION_HOVER_EXIT:
-                return !skipping[display] && barPx > 0 && y >= 0 && y < barPx;
+                // il mouse senza tasti non ruba mai il puntatore: passa sempre. Scartarlo
+                // nella barra lasciava HyperOS senza l'uscita del mouse (capsula scura
+                // bloccata sulla barra, 1.15.1-test3)
+                return false;
             default:
                 return skipping[display];   // MOVE e puntatori extra del gesto
         }

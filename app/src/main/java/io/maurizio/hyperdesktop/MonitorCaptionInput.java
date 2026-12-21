@@ -227,9 +227,7 @@ final class MonitorCaptionInput {
         }
         // una finestra finita sotto la barra resta afferrabile: il clic e' della sua cornice
         float x = e.getX(), y = e.getY();
-        if (bar > 0 && y >= 0 && y < bar && action != MotionEvent.ACTION_MOVE
-                && action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL
-                && windowAt(d, x, y)) {
+        if (action == MotionEvent.ACTION_DOWN && bar > 0 && y >= 0 && y < bar && windowAt(d, x, y)) {
             bar = 0;
         }
         boolean skip = barFilter.skip(d, action, y, bar);

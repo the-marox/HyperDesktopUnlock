@@ -31,8 +31,9 @@ public final class StatusBarGestureFilterTest {
         check(!f.skip(2, ACTION_DOWN, 300, bar), "nuovo gesto normale dopo cancel");
         f.skip(2, ACTION_UP, 300, bar);
 
-        // hover: scartato solo nella barra
-        check(f.skip(2, ACTION_HOVER_MOVE, 50, bar), "hover nella barra");
+        // hover: passa sempre
+        check(!f.skip(2, ACTION_HOVER_MOVE, 50, bar), "hover nella barra");
+        check(!f.skip(2, ACTION_HOVER_EXIT, 50, bar), "uscita del mouse nella barra");
         check(!f.skip(2, ACTION_HOVER_MOVE, 500, bar), "hover sotto la barra");
 
         // telefono mai filtrato, barra sconosciuta = niente filtro
