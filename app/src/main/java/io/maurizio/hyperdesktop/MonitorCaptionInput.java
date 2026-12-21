@@ -120,10 +120,17 @@ final class MonitorCaptionInput {
                 Object e = p.args.length > 0 ? p.args[0] : null;
                 if (e instanceof MotionEvent) {
                     try {
+                        MotionEvent me = (MotionEvent) e;
                         int d = (Integer) XposedHelpers.callMethod(e, "getDisplayId");
+                        if (d > 0 && active() && statusBarGesture(d, me)) {
+                            // gesto della tendina del monitor: la cornice non lo vede
+                            XposedHelpers.callMethod(p.thisObject, "finishInputEvent", e, false);
+                            p.setResult(null);
+                            return;
+                        }
                         eventDisplay = d;
                         if (d > 0) monitorEventAt = SystemClock.uptimeMillis();
-                    } catch (Throwable ignored) {}
+                    } catch (Throwable t) { if (logged++ < 5) XLog.e("[caption] evento del monitor non controllato", t); }
                 }
             }
         }).size();
@@ -195,6 +202,102 @@ final class MonitorCaptionInput {
         Diag.mark("caption", n >= 6);
     }
 
+    private static final StatusBarGestureFilter barFilter = new StatusBarGestureFilter();
+    /** Altezza della barra di stato per display (px), letta a ogni DOWN. */
+    private static final android.util.SparseIntArray barHeights = new android.util.SparseIntArray();
+    private static volatile Context shellContext;
+    private static int barLogged;
+
+    /**
+     * Un gesto che inizia nella barra di stato del monitor e' della tendina del monitor:
+     * non lo passiamo alla cornice. Il monitor di input della cornice riceve tutti gli
+     * eventi del display, e la shell rubava il puntatore o lavorava mentre la tendina
+     * scendeva: la tendina non scendeva o scattava all'inizio (segnalazione di mau,
+     * 20 dic. 2026, solo con la cornice sul monitor accesa).
+     */
+    private static boolean statusBarGesture(int d, MotionEvent e) {
+        int action = e.getActionMasked();
+        int bar = barHeights.get(d, -1);
+        if (bar < 0 || action == MotionEvent.ACTION_DOWN) {
+            // la shell puo' non conoscere la barra (o darla bassa: 96 px invece di 140 nel
+            // report del 21 dic.): vince la misura piu' alta tra shell e finestre del display
+            bar = Math.max(statusBarHeight(d), metricsBarHeight(d));
+            if (bar <= 0) bar = fallbackBarHeight(d);
+            barHeights.put(d, bar);
+        }
+        // una finestra finita sotto la barra resta afferrabile: il clic e' della sua cornice
+        float x = e.getX(), y = e.getY();
+        if (action == MotionEvent.ACTION_DOWN && bar > 0 && y >= 0 && y < bar && windowAt(d, x, y)) {
+            bar = 0;
+        }
+        boolean skip = barFilter.skip(d, action, y, bar);
+        if (skip && action == MotionEvent.ACTION_DOWN && barLogged++ < 5) {
+            XLog.i("[caption] gesto dalla barra di stato del display " + d + " (y=" + (int) e.getY() + " < " + bar + "): lasciato alla tendina");
+        }
+        return skip;
+    }
+
+    /** C'e' una finestra libera del display sotto il punto (limiti visibili, scala inclusa)? */
+    private static boolean windowAt(int d, float x, float y) {
+        try {
+            Object shell = XposedHelpers.callStaticMethod(
+                    XposedHelpers.findClass(FreeformWindowsUi.CONTROLLER, receiverClass.getClassLoader()), "getInstance");
+            Object repo = XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository");
+            Object ids = XposedHelpers.callMethod(repo, "getFreeformTasksInZOrder");
+            if (!(ids instanceof List)) return false;
+            for (Object id : (List<?>) ids) {
+                Object info = XposedHelpers.callMethod(repo, "getMiuiFreeformTaskInfo", (Integer) id);
+                if (info == null) continue;
+                Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
+                if (ti == null || XposedHelpers.getIntField(ti, "displayId") != d) continue;
+                android.graphics.Rect b = (android.graphics.Rect) XposedHelpers.callMethod(info, "getBounds");
+                if (b == null) continue;
+                float sc = FreeformWindowsUi.scaleOf(info, ti);
+                sc = Float.isNaN(sc) ? 1f : WindowGeometry.sane(sc);
+                int[] v = WindowGeometry.visibleOf(new int[] { b.left, b.top, b.right, b.bottom }, sc);
+                if (x >= v[0] && x < v[2] && y >= v[1] && y < v[3]) return true;
+            }
+        } catch (Throwable t) { if (logged++ < 5) XLog.e("[caption] finestre sotto la barra non lette", t); }
+        return false;
+    }
+
+    /** Altezza della barra di stato del display (px) per i limiti delle finestre, 0 se sconosciuta. */
+    static int barHeight(int d) {
+        int bar = barHeights.get(d, -1);
+        if (bar < 0) {
+            bar = Math.max(statusBarHeight(d), metricsBarHeight(d));
+            if (bar > 0) barHeights.put(d, bar);
+        }
+        return Math.max(bar, 0);
+    }
+
+    /** Barra di stato del display dalle WindowMetrics (inset statusBars), 0 se sconosciuta. */
+    private static int metricsBarHeight(int d) {
+        try {
+            Context c = shellContext;
+            DisplayManager dm = c != null ? c.getSystemService(DisplayManager.class) : null;
+            android.view.Display disp = dm != null ? dm.getDisplay(d) : null;
+            if (disp == null) return 0;
+            android.view.WindowManager wm = c.createDisplayContext(disp).getSystemService(android.view.WindowManager.class);
+            android.graphics.Insets i = wm.getMaximumWindowMetrics().getWindowInsets()
+                    .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars());
+            return i.top > 0 && i.top < 400 ? i.top : 0;
+        } catch (Throwable t) { return 0; }
+    }
+
+    /** 48 dp con la densita' del monitor, se nessuno conosce la barra. */
+    private static int fallbackBarHeight(int d) {
+        try {
+            Context c = shellContext;
+            DisplayManager dm = c != null ? c.getSystemService(DisplayManager.class) : null;
+            android.view.Display disp = dm != null ? dm.getDisplay(d) : null;
+            if (disp == null) return 0;
+            android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+            disp.getRealMetrics(m);
+            return Math.round(48 * m.density);
+        } catch (Throwable t) { return 0; }
+    }
+
     private static final String DISPLAY_INFO = PKG + "common.MultiTaskingDisplayInfo";
 
     /**
@@ -235,7 +338,15 @@ final class MonitorCaptionInput {
         });
         MonitorValue movable = new MonitorValue() {
             @Override Object value(Object layout, Object[] args) {
-                return XposedHelpers.callStaticMethod(info, "getMovableBounds", args[0], layout);
+                Object r = XposedHelpers.callStaticMethod(info, "getMovableBounds", args[0], layout);
+                // la shell non conosce la barra di stato del monitor: senza questo una finestra
+                // trascinata in alto finiva sotto la barra, coperta e non piu' afferrabile
+                if (r instanceof android.graphics.Rect) {
+                    android.graphics.Rect m = (android.graphics.Rect) r;
+                    int bar = barHeight(monitorDisplay());
+                    if (bar > 0 && m.top < bar && m.bottom > bar) m.top = bar;
+                }
+                return r;
             }
         };
         n += hookStatic(info, "getMovableBounds", movable, Context.class);
@@ -297,6 +408,11 @@ final class MonitorCaptionInput {
         if (displayId <= 0) return;
         forcedDisplay = displayId;
         forcedUntil = SystemClock.uptimeMillis() + MONITOR_GESTURE_MS;
+    }
+
+    /** Display delle misure del monitor in uso (stessa scelta di monitorLayout). */
+    private static int monitorDisplay() {
+        return forcedDisplay > 0 && SystemClock.uptimeMillis() < forcedUntil ? forcedDisplay : eventDisplay;
     }
 
     /** Il DisplayLayout del monitor se il gesto in corso arriva dal monitor, altrimenti null. */
@@ -457,6 +573,7 @@ final class MonitorCaptionInput {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void ensureReceiver(Object controller, Context ctx, int displayId) {
+        shellContext = ctx;
         SparseArray sa = (SparseArray) XposedHelpers.getObjectField(controller, "mEventReceiversByDisplay");
         dropRemovedDisplays(sa, ctx);
         if (sa.indexOfKey(displayId) >= 0) return;
@@ -492,6 +609,8 @@ final class MonitorCaptionInput {
     private static void dispose(SparseArray<?> sa, int displayId) {
         Object r = sa.get(displayId);
         sa.remove(displayId);
+        barFilter.reset(displayId);
+        barHeights.delete(displayId);
         if (r != null) {
             try { XposedHelpers.callMethod(r, "dispose"); } catch (Throwable ignored) {}
             XLog.i("[caption] monitor della cornice rimosso per il display " + displayId);
