@@ -219,7 +219,9 @@ final class MonitorCaptionInput {
         int action = e.getActionMasked();
         int bar = barHeights.get(d, -1);
         if (bar < 0 || action == MotionEvent.ACTION_DOWN) {
-            bar = statusBarHeight(d);
+            // la shell puo' non conoscere la barra (o darla bassa: 96 px invece di 140 nel
+            // report del 21 dic.): vince la misura piu' alta tra shell e finestre del display
+            bar = Math.max(statusBarHeight(d), metricsBarHeight(d));
             if (bar <= 0) bar = fallbackBarHeight(d);
             barHeights.put(d, bar);
         }
@@ -230,7 +232,21 @@ final class MonitorCaptionInput {
         return skip;
     }
 
-    /** 48 dp con la densita' del monitor, se la shell non conosce la barra. */
+    /** Barra di stato del display dalle WindowMetrics (inset statusBars), 0 se sconosciuta. */
+    private static int metricsBarHeight(int d) {
+        try {
+            Context c = shellContext;
+            DisplayManager dm = c != null ? c.getSystemService(DisplayManager.class) : null;
+            android.view.Display disp = dm != null ? dm.getDisplay(d) : null;
+            if (disp == null) return 0;
+            android.view.WindowManager wm = c.createDisplayContext(disp).getSystemService(android.view.WindowManager.class);
+            android.graphics.Insets i = wm.getMaximumWindowMetrics().getWindowInsets()
+                    .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars());
+            return i.top > 0 && i.top < 400 ? i.top : 0;
+        } catch (Throwable t) { return 0; }
+    }
+
+    /** 48 dp con la densita' del monitor, se nessuno conosce la barra. */
     private static int fallbackBarHeight(int d) {
         try {
             Context c = shellContext;
