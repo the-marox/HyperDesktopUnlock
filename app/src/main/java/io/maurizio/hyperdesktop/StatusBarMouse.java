@@ -117,7 +117,7 @@ final class StatusBarMouse {
         if (!(v instanceof View) || !ModuleState.enabled()) return false;
         try {
             Display d = ((View) v).getDisplay();
-            int id = d != null ? d.getDisplayId() : ((View) v).getContext().getDisplayId();
+            int id = d != null ? d.getDisplayId() : (Integer) XposedHelpers.callMethod(((View) v).getContext(), "getDisplayId");
             return id > 0;
         } catch (Throwable t) { return false; }
     }
