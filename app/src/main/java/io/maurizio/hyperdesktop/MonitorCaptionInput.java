@@ -225,11 +225,52 @@ final class MonitorCaptionInput {
             if (bar <= 0) bar = fallbackBarHeight(d);
             barHeights.put(d, bar);
         }
-        boolean skip = barFilter.skip(d, action, e.getY(), bar);
+        // una finestra finita sotto la barra resta afferrabile: il clic e' della sua cornice
+        float x = e.getX(), y = e.getY();
+        if (bar > 0 && y >= 0 && y < bar && action != MotionEvent.ACTION_MOVE
+                && action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL
+                && windowAt(d, x, y)) {
+            bar = 0;
+        }
+        boolean skip = barFilter.skip(d, action, y, bar);
         if (skip && action == MotionEvent.ACTION_DOWN && barLogged++ < 5) {
             XLog.i("[caption] gesto dalla barra di stato del display " + d + " (y=" + (int) e.getY() + " < " + bar + "): lasciato alla tendina");
         }
         return skip;
+    }
+
+    /** C'e' una finestra libera del display sotto il punto (limiti visibili, scala inclusa)? */
+    private static boolean windowAt(int d, float x, float y) {
+        try {
+            Object shell = XposedHelpers.callStaticMethod(
+                    XposedHelpers.findClass(FreeformWindowsUi.CONTROLLER, receiverClass.getClassLoader()), "getInstance");
+            Object repo = XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository");
+            Object ids = XposedHelpers.callMethod(repo, "getFreeformTasksInZOrder");
+            if (!(ids instanceof List)) return false;
+            for (Object id : (List<?>) ids) {
+                Object info = XposedHelpers.callMethod(repo, "getMiuiFreeformTaskInfo", (Integer) id);
+                if (info == null) continue;
+                Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
+                if (ti == null || XposedHelpers.getIntField(ti, "displayId") != d) continue;
+                android.graphics.Rect b = (android.graphics.Rect) XposedHelpers.callMethod(info, "getBounds");
+                if (b == null) continue;
+                float sc = FreeformWindowsUi.scaleOf(info, ti);
+                sc = Float.isNaN(sc) ? 1f : WindowGeometry.sane(sc);
+                int[] v = WindowGeometry.visibleOf(new int[] { b.left, b.top, b.right, b.bottom }, sc);
+                if (x >= v[0] && x < v[2] && y >= v[1] && y < v[3]) return true;
+            }
+        } catch (Throwable t) { if (logged++ < 5) XLog.e("[caption] finestre sotto la barra non lette", t); }
+        return false;
+    }
+
+    /** Altezza della barra di stato del display (px) per i limiti delle finestre, 0 se sconosciuta. */
+    static int barHeight(int d) {
+        int bar = barHeights.get(d, -1);
+        if (bar < 0) {
+            bar = Math.max(statusBarHeight(d), metricsBarHeight(d));
+            if (bar > 0) barHeights.put(d, bar);
+        }
+        return Math.max(bar, 0);
     }
 
     /** Barra di stato del display dalle WindowMetrics (inset statusBars), 0 se sconosciuta. */
@@ -299,7 +340,15 @@ final class MonitorCaptionInput {
         });
         MonitorValue movable = new MonitorValue() {
             @Override Object value(Object layout, Object[] args) {
-                return XposedHelpers.callStaticMethod(info, "getMovableBounds", args[0], layout);
+                Object r = XposedHelpers.callStaticMethod(info, "getMovableBounds", args[0], layout);
+                // la shell non conosce la barra di stato del monitor: senza questo una finestra
+                // trascinata in alto finiva sotto la barra, coperta e non piu' afferrabile
+                if (r instanceof android.graphics.Rect) {
+                    android.graphics.Rect m = (android.graphics.Rect) r;
+                    int bar = barHeight(monitorDisplay());
+                    if (bar > 0 && m.top < bar && m.bottom > bar) m.top = bar;
+                }
+                return r;
             }
         };
         n += hookStatic(info, "getMovableBounds", movable, Context.class);
@@ -361,6 +410,11 @@ final class MonitorCaptionInput {
         if (displayId <= 0) return;
         forcedDisplay = displayId;
         forcedUntil = SystemClock.uptimeMillis() + MONITOR_GESTURE_MS;
+    }
+
+    /** Display delle misure del monitor in uso (stessa scelta di monitorLayout). */
+    private static int monitorDisplay() {
+        return forcedDisplay > 0 && SystemClock.uptimeMillis() < forcedUntil ? forcedDisplay : eventDisplay;
     }
 
     /** Il DisplayLayout del monitor se il gesto in corso arriva dal monitor, altrimenti null. */
