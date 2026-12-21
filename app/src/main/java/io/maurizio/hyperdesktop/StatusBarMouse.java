@@ -142,7 +142,7 @@ final class StatusBarMouse {
 
     private static void recordDisplay(Object view, android.view.MotionEvent e) {
         if (!ModuleState.enabled()) return;
-        int d = e.getDisplayId();
+        int d = (Integer) XposedHelpers.callMethod(e, "getDisplayId");
         if (d == 0 && recorded == 0) return;   // telefono: HyperOS com'e'
         Object ctl = controllerOf(view);
         if (ctl == null) {
