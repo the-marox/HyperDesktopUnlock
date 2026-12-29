@@ -64,24 +64,54 @@ final class RefreshRateLock {
                     if (p.args.length < 1 || !(p.args[0] instanceof Integer)
                             || (Integer) p.args[0] != id) return;
                     if (!ModuleState.enabled()) return;
-                    Object specs = p.getResult();
-                    if (specs == null) return;
+                    Object orig = p.getResult();
+                    if (orig == null) return;
+                    // Si restituisce una copia nuova invece di modificare l'oggetto del
+                    // director: il display confronta le specifiche nuove con quelle salvate
+                    // (equals) e oggetti condivisi farebbero sembrare tutto invariato.
+                    Object specs = XposedHelpers.newInstance(orig.getClass());
+                    XposedHelpers.callMethod(specs, "copyFrom", orig);
                     float hz = targetHz;
                     int mode = targetModeId;
-                    String before = loggedModeId != mode ? String.valueOf(specs) : null;
                     XposedHelpers.setIntField(specs, "baseModeId", mode);
                     lock(XposedHelpers.getObjectField(specs, "primary"), hz);
                     lock(XposedHelpers.getObjectField(specs, "appRequest"), hz);
-                    if (before != null) {
+                    p.setResult(specs);
+                    if (loggedModeId != mode) {
                         loggedModeId = mode;
-                        XLog.i("[refresh] modalita' desiderate del display " + id + " ("
-                                + p.thisObject.getClass().getName() + "): " + before + " -> " + specs);
-                    }                } catch (Throwable t) {
+                        XLog.i("[refresh] modalita' desiderate del display " + id + ": " + orig);
+                        XLog.i("[refresh]   -> " + specs);
+                    }
+                } catch (Throwable t) {
                     if (failures++ < 3) XLog.e("[refresh] correzione frequenza fallita", t);
                 }
             }
         }).size();
         Diag.mark("refresh-lock", n > 0);
+        hookDevice(lp);
+    }
+
+    private static volatile int deviceLoggedModeId = -1;
+
+    /** Solo diagnostica: le specifiche arrivano davvero al display fisico del monitor? */
+    private static void hookDevice(LoadPackageParam lp) {
+        try {
+            Class<?> dev = XposedHelpers.findClassIfExists(
+                    "com.android.server.display.LocalDisplayAdapter$LocalDisplayDevice", lp.classLoader);
+            if (dev == null) { XLog.i("[refresh] LocalDisplayDevice non trovato (solo diagnostica)"); return; }
+            XposedBridge.hookAllMethods(dev, "setDesiredDisplayModeSpecsLocked", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        int mode = targetModeId;
+                        if (targetDisplay < 0 || p.args.length < 1 || p.args[0] == null) return;
+                        if (XposedHelpers.getIntField(p.args[0], "baseModeId") != mode) return;
+                        if (deviceLoggedModeId == mode) return;
+                        deviceLoggedModeId = mode;
+                        XLog.i("[refresh] specifiche arrivate al display fisico: mode " + mode);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        } catch (Throwable t) { XLog.e("[refresh] hook diagnostico del display fisico fallito", t); }
     }
 
     /** RefreshRateRanges: fisico chiuso su hz, rendering al massimo hz. */
@@ -101,6 +131,7 @@ final class RefreshRateLock {
         targetHz = hz;
         targetDisplay = displayId;
         loggedModeId = -1;
+        deviceLoggedModeId = -1;
         XLog.i("[refresh] frequenza bloccata sul display " + displayId + ": " + hz + "Hz (mode " + modeId + ")");
         poke();
         scheduleCheck(displayId);
