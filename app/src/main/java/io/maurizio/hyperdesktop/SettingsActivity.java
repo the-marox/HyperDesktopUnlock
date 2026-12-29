@@ -142,15 +142,11 @@ public class SettingsActivity extends Activity {
             // monitor noto: si sceglie tra le modalita' supportate
             String[][] res = resolutionOptions(modes);
             choiceField(R.string.resolution_title, R.string.resolution_summary, Prefs.K_RESOLUTION, res[0], res[1]);
-            String[][] ref = refreshOptions(modes);
-            choiceField(R.string.refresh_title, R.string.refresh_summary, Prefs.K_REFRESH, ref[0], ref[1]);
         } else {
             // nessun monitor mai visto: ripiego sul campo da digitare
             note(getString(R.string.modes_hint));
             applyField(R.string.resolution_title, R.string.resolution_summary, R.string.resolution_invalid,
                        Prefs.K_RESOLUTION, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, NORM_RESOLUTION);
-            applyField(R.string.refresh_title, R.string.refresh_summary, R.string.refresh_invalid,
-                       Prefs.K_REFRESH, InputType.TYPE_CLASS_NUMBER, NORM_REFRESH);
         }
         toggle(R.string.fit_status_bar_title, R.string.fit_status_bar_summary,
                Prefs.K_FIT_STATUS_BAR, Prefs.D_FIT_STATUS_BAR, true);
@@ -453,15 +449,6 @@ public class SettingsActivity extends Activity {
             if (s.isEmpty()) return "";
             int v; try { v = Integer.parseInt(s); } catch (NumberFormatException e) { return null; }
             return (v >= Prefs.NITS_MIN && v <= Prefs.NITS_MAX) ? String.valueOf(v) : null;
-        }
-    };
-
-    private static final Normalizer NORM_REFRESH = new Normalizer() {
-        @Override public String normalize(String s) {
-            if (s.isEmpty()) return "";
-            int v; try { v = Integer.parseInt(s); } catch (NumberFormatException e) { return null; }
-            if (v == 0) return "0";
-            return (v >= 24 && v <= 240) ? String.valueOf(v) : null;
         }
     };
 
@@ -831,21 +818,12 @@ public class SettingsActivity extends Activity {
         return new String[][] { labels.toArray(new String[0]), values.toArray(new String[0]) };
     }
 
-    private String[][] refreshOptions(Modes m) {
-        List<String> labels = new ArrayList<>(), values = new ArrayList<>();
-        labels.add(getString(R.string.choose_leave));  values.add("");
-        labels.add(getString(R.string.choose_native)); values.add("0");
-        for (int hz : m.fps) { labels.add(hz + " Hz"); values.add(String.valueOf(hz)); }
-        return new String[][] { labels.toArray(new String[0]), values.toArray(new String[0]) };
-    }
-
     private static int even(double v) { int e = (int) Math.round(v); return e - (e % 2); }
 
-    /** Modalita' del monitor: nativa + risoluzioni distinte + frequenze alla risoluzione nativa. */
+    /** Modalita' del monitor: nativa + risoluzioni distinte. */
     private static final class Modes {
         int nativeW, nativeH;
         final List<int[]> res = new ArrayList<>();   // [w,h], decrescente per area
-        final List<Integer> fps = new ArrayList<>(); // crescente
     }
 
     /** Dal monitor collegato se c'e' (e lo memorizza), altrimenti dall'ultima volta; null se mai visto. */
@@ -888,9 +866,6 @@ public class SettingsActivity extends Activity {
             if (!dup) m.res.add(new int[] { mo[0], mo[1] });
         }
         m.res.sort((a, b) -> Long.compare((long) b[0] * b[1], (long) a[0] * a[1]));
-        TreeSet<Integer> fps = new TreeSet<>();
-        for (int[] mo : all) if (mo[0] == m.nativeW && mo[1] == m.nativeH && mo[2] > 0) fps.add(mo[2]);
-        m.fps.addAll(fps);
         return m;
     }
 

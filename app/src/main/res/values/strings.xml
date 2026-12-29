@@ -56,9 +56,6 @@
     <string name="resolution_title">Monitor resolution</string>
     <string name="resolution_summary">Logical resolution, e.g. 2560x1440 or 1920x1080. Lower = bigger UI and lighter on the GPU. 0 = native, empty = leave as is.</string>
     <string name="resolution_invalid">Use WIDTHxHEIGHT (e.g. 1920x1080), or 0</string>
-    <string name="refresh_title">Monitor refresh rate (Hz)</string>
-    <string name="refresh_summary">Only applied if the monitor reports it at the current resolution (e.g. 60). 0 = native, empty = leave as is.</string>
-    <string name="refresh_invalid">Enter a refresh rate (e.g. 60), or 0</string>
     <string name="choose_leave">Leave as is</string>
     <string name="choose_native">Native</string>
     <string name="modes_hint">Connect the monitor to pick from the modes it supports. Until then you can type them.</string>

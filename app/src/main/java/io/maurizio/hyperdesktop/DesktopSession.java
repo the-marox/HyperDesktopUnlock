@@ -150,7 +150,7 @@ final class DesktopSession {
     // ------------------------------------------------------------------
     private static void applyDisplayConfig(int displayId) {
         if (displayId <= 0) return;
-        applyRefresh(displayId);   // modalita' fisica prima
+        clearOldRefresh(displayId);   // resto delle versioni con l'opzione frequenza
         applySize(displayId);      // risoluzione logica
         applyDensity(displayId);   // densita' logica
     }
@@ -225,45 +225,24 @@ final class DesktopSession {
         } catch (Throwable t) { XLog.e("[session] impostazione risoluzione fallita", t); }
     }
 
-    private static void applyRefresh(int displayId) {
-        if (!Prefs.has(Prefs.K_REFRESH)) return;
-        String s = Prefs.refreshRate();
+    /**
+     * L'opzione "Frequenza del monitor" e' stata tolta nella 1.16.0: su HyperOS il
+     * SurfaceFlinger rifiuta ogni cambio di modalita' sui display esterni ("Attempted to
+     * set desired mode for external display"), anche dalla porta di servizio 1035, quindi
+     * la frequenza resta quella scelta al collegamento. Se una versione precedente aveva
+     * salvato una modalita' preferita per il monitor, la si toglie, cosi' non resta nulla.
+     */
+    private static void clearOldRefresh(int displayId) {
+        if (!Prefs.has(Prefs.K_REFRESH) || Prefs.refreshRate().isEmpty()) return;
         try {
             Context ctx = AltTabHooks.systemContext();
             DisplayManager dm = ctx != null ? ctx.getSystemService(DisplayManager.class) : null;
             Display d = dm != null ? dm.getDisplay(displayId) : null;
             if (d == null) return;
-            if (s.equals("0")) {
-                // @SystemApi, non nell'SDK pubblico: via reflection (siamo in system_server)
-                XposedHelpers.callMethod(d, "clearUserPreferredDisplayMode");
-                XLog.i("[session] frequenza del display " + displayId + " -> nativa");
-                return;
-            }
-            int hz;
-            try { hz = Integer.parseInt(s); } catch (NumberFormatException e) { return; }
-            Display.Mode cur = d.getMode();
-            // Tolleranza di mezzo Hz: 59.94 vale 60, 119.88 vale 120. Se la modalita'
-            // attuale va gia' bene non si tocca nulla (un cambio di modalita' fa
-            // lampeggiare il monitor); altrimenti la piu' vicina, non la prima della
-            // lista: con 60.00 e 59.94 entrambe presenti, si sceglieva a caso.
-            if (Math.abs(cur.getRefreshRate() - hz) < 0.5f) return;
-            Display.Mode best = null;
-            float bestDiff = 0.5f;
-            for (Display.Mode m : d.getSupportedModes()) {
-                if (m.getPhysicalWidth() != cur.getPhysicalWidth()
-                        || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
-                float diff = Math.abs(m.getRefreshRate() - hz);
-                if (diff < bestDiff) { best = m; bestDiff = diff; }
-            }
-            if (best == null) {
-                XLog.i("[session] il monitor non supporta " + cur.getPhysicalWidth() + "x"
-                        + cur.getPhysicalHeight() + "@" + hz + "Hz, frequenza ignorata");
-                return;
-            }
-            if (best.getModeId() == cur.getModeId()) return;
-            XposedHelpers.callMethod(d, "setUserPreferredDisplayMode", best);
-            XLog.i("[session] frequenza del display " + displayId + " -> " + hz + "Hz (mode " + best.getModeId() + ")");
-        } catch (Throwable t) { XLog.e("[session] impostazione frequenza fallita", t); }
+            // @SystemApi, non nell'SDK pubblico: via reflection (siamo in system_server)
+            XposedHelpers.callMethod(d, "clearUserPreferredDisplayMode");
+            XLog.i("[session] modalita' preferita del display " + displayId + " tolta (opzione frequenza rimossa)");
+        } catch (Throwable t) { XLog.e("[session] pulizia della frequenza fallita", t); }
     }
 
     private static int[] parseSize(String s) {

@@ -49,9 +49,6 @@
     <string name="resolution_title">显示器分辨率</string>
     <string name="resolution_summary">逻辑分辨率，例如 2560x1440 或 1920x1080。越低界面越大、GPU 负担越轻。0 = 原生，留空 = 保持不变。</string>
     <string name="resolution_invalid">请使用 宽x高（例如 1920x1080），或 0</string>
-    <string name="refresh_title">显示器刷新率（Hz）</string>
-    <string name="refresh_summary">仅在显示器在当前分辨率下支持时应用（例如 60）。0 = 原生，留空 = 保持不变。</string>
-    <string name="refresh_invalid">请输入刷新率（例如 60），或 0</string>
     <string name="choose_leave">保持不变</string>
     <string name="choose_native">原生</string>
     <string name="modes_hint">连接显示器后可从其支持的模式中选择。在此之前可以手动输入。</string>
