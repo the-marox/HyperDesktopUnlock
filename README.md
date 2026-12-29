@@ -136,8 +136,9 @@ update renamed something) — please include that line in bug reports.
    until the next connection. It also comes back by itself for an incoming call.
    With **Use the phone as a touchpad** on, the screen stays black instead and works as a touchpad
    (see below).
-5. Everything too small or too big on the monitor? Set **Monitor density** in the settings
-   (4K monitors usually look right between 240 and 360 dpi); it applies immediately.
+5. Everything too small or too big on the monitor? Pick a **Monitor scale** (1.25x, 1.5x, 2x, ...)
+   or type a **Monitor density** in the settings (4K monitors usually look right between 1.5x and
+   2.25x, i.e. 240 to 360 dpi); it applies immediately.
 6. **Back** on the monitor: mouse side button, `Esc` on a keyboard, the
    launcher's Back button, or `input -d 2 keyevent KEYCODE_BACK`.
 
@@ -158,6 +159,7 @@ update renamed something) — please include that line in bug reports.
 | Back gesture on the touchpad | on | Swiping in from the left or right edge of the phone goes back on the monitor |
 | Keep the monitor on | off | Ignores the screen timeout in desktop mode; the power button still works |
 | Monitor density (dpi) | not set | 100–800, or 0 for the monitor's default. Never touched until you set it; clear the field and Apply to stop changing it |
+| Monitor scale | Use the density field | 1x to 4x (1.25x, 1.33x, 1.5x, ...), Android convention 1x = 160 dpi (1.5x = 240, 2x = 320). When chosen it replaces the density field |
 | Monitor resolution | not set | Picked from the sizes that fit the connected monitor, or Native. Lower = bigger UI, lighter on the GPU |
 | Monitor refresh rate (Hz) | not set | Picked from the rates the monitor reports, or Native |
 | Keep apps below the monitor's status bar (experimental) | off | For apps that draw under the monitor's status bar (e.g. a browser's tab strip). App windows on the monitor start below the bar; full-screen video is unaffected. Applies to apps opened afterwards |
@@ -389,7 +391,8 @@ GitHub c'è una versione più recente (riquadro in alto con *Scarica APK*, pulsa
 *Controlla aggiornamenti ora* e notifica facoltativa, spenta di default). Dalla 1.15.1
 la barra di stato del monitor funziona col mouse: tirandola giù (o con un clic) si aprono
 sul monitor le notifiche (parte sinistra) o il centro di controllo (parte destra). Dalla
-1.15.3 toccando lì una notifica anche l'app si apre sul monitor.
+1.15.3 toccando lì una notifica anche l'app si apre sul monitor. Dalla 1.16 accanto alla densità c'è la
+*Scala del monitor* (1x, 1,25x, 1,33x, 1,5x, ... fino a 4x; 1x = 160 dpi).
 
 Se il testo dalla tastiera fisica non compare nelle app sul monitor finché non
 blocchi e sblocchi il telefono (Canc e Backspace funzionano, le lettere no),

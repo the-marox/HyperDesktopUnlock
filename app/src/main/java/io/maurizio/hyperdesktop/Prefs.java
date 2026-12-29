@@ -56,6 +56,7 @@ final class Prefs {
     static final String K_PHONE_KEYBOARD = "phone_keyboard";
     static final String K_TOUCHPAD_BACK  = "touchpad_back";
     static final String K_DENSITY        = "monitor_density";
+    static final String K_SCALE          = "monitor_scale";   // "1.25" ecc.; assente = usa K_DENSITY
     static final String K_RESOLUTION     = "monitor_resolution";
     static final String K_REFRESH        = "monitor_refresh";
     static final String K_MODES_CACHE    = "modes_cache";   // solo l'app: modalita' viste sull'ultimo monitor
@@ -173,6 +174,8 @@ final class Prefs {
         return Math.max(SENS_MIN, Math.min(SENS_MAX, v));
     }
     static int     density()       { return integer(K_DENSITY, DENSITY_INVALID); }
+    /** Densita' dal fattore di scala; -1 se non impostato o non valido. */
+    static int     scaleDensity()  { return MonitorScale.dpiFor(str(K_SCALE, "")); }
     static boolean monitorCaption() { return bool(K_MONITOR_CAPTION, D_MONITOR_CAPTION); }
     static boolean freeformLaunch() { return bool(K_FREEFORM_LAUNCH, D_FREEFORM_LAUNCH); }
     static boolean autoDim()       { return bool(K_AUTO_DIM, D_AUTO_DIM); }
