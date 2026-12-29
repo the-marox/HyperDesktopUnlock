@@ -40,6 +40,9 @@
     <string name="density_title">显示器 DPI</string>
     <string name="density_summary">数值越高界面越大。4K 显示器通常在 240 到 360 之间合适。0 = 显示器默认值；留空 = 不修改。</string>
     <string name="density_invalid">请输入 0 或 100 到 800 之间的数值</string>
+    <string name="scale_title">显示器缩放</string>
+    <string name="scale_off">使用上方的密度设置</string>
+    <string name="scale_summary">与 Android 相同：1x = 160 dpi，2x = 320 dpi。选择缩放后将替代上方的密度设置。4K 显示器通常在 1.5x 到 2.25x 之间效果较好。</string>
     <string name="field_apply">应用</string>
     <string name="field_saved">已保存。显示器已连接时立即应用，否则在下次连接时应用。</string>
     <string name="field_cleared">完成——模块不会再修改此项。</string>

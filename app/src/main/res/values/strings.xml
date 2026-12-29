@@ -47,6 +47,9 @@
     <string name="density_title">Monitor density (dpi)</string>
     <string name="density_summary">Higher = bigger. 4K monitors usually look right between 240 and 360. 0 = the monitor\'s default; leave empty to never change it.</string>
     <string name="density_invalid">Enter 0 or a value between 100 and 800</string>
+    <string name="scale_title">Monitor scale</string>
+    <string name="scale_off">Use the density field</string>
+    <string name="scale_summary">Like Android: 1x = 160 dpi, 2x = 320 dpi. When a scale is chosen it replaces the density field above. On a 4K monitor 1.5x to 2.25x usually looks right.</string>
     <string name="field_apply">Apply</string>
     <string name="field_saved">Saved. Applied now if the monitor is connected, otherwise on the next connection.</string>
     <string name="field_cleared">Done — the module will not change this any more.</string>
