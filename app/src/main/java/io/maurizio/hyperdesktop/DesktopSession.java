@@ -79,7 +79,7 @@ final class DesktopSession {
 
     static void onExternalRemoved() {
         AltTabHooks.handler().post(new Runnable() {
-            @Override public void run() { setKeepAwake(false); MonitorDimmer.stop(); }
+            @Override public void run() { setKeepAwake(false); MonitorDimmer.stop(); RefreshRateLock.clear(); }
         });
         FreeformWindows.onMonitorRemoved();
     }
@@ -105,6 +105,7 @@ final class DesktopSession {
                     }
                     if (!ModuleState.refresh()) {         // interruttore spento: non si tocca il monitor
                         MonitorDimmer.stop();             // ma un velo gia' acceso va tolto
+                        RefreshRateLock.clear();          // e la frequenza torna a HyperOS
                         return;
                     }
                     XLog.i("[session] impostazioni aggiornate dall'app");
@@ -220,7 +221,7 @@ final class DesktopSession {
     }
 
     private static void applyRefresh(int displayId) {
-        if (!Prefs.has(Prefs.K_REFRESH)) return;
+        if (!Prefs.has(Prefs.K_REFRESH)) { RefreshRateLock.clear(); return; }
         String s = Prefs.refreshRate();
         try {
             Context ctx = AltTabHooks.systemContext();
@@ -228,32 +229,40 @@ final class DesktopSession {
             Display d = dm != null ? dm.getDisplay(displayId) : null;
             if (d == null) return;
             if (s.equals("0")) {
+                RefreshRateLock.clear();
                 // @SystemApi, non nell'SDK pubblico: via reflection (siamo in system_server)
                 XposedHelpers.callMethod(d, "clearUserPreferredDisplayMode");
                 XLog.i("[session] frequenza del display " + displayId + " -> nativa");
                 return;
             }
             int hz;
-            try { hz = Integer.parseInt(s); } catch (NumberFormatException e) { return; }
+            try { hz = Integer.parseInt(s); } catch (NumberFormatException e) { RefreshRateLock.clear(); return; }
             Display.Mode cur = d.getMode();
             // Tolleranza di mezzo Hz: 59.94 vale 60, 119.88 vale 120. Se la modalita'
-            // attuale va gia' bene non si tocca nulla (un cambio di modalita' fa
-            // lampeggiare il monitor); altrimenti la piu' vicina, non la prima della
-            // lista: con 60.00 e 59.94 entrambe presenti, si sceglieva a caso.
-            if (Math.abs(cur.getRefreshRate() - hz) < 0.5f) return;
+            // attuale va gia' bene si tiene quella (un cambio di modalita' fa lampeggiare
+            // il monitor); altrimenti la piu' vicina, non la prima della lista: con 60.00
+            // e 59.94 entrambe presenti, si sceglieva a caso.
             Display.Mode best = null;
-            float bestDiff = 0.5f;
-            for (Display.Mode m : d.getSupportedModes()) {
-                if (m.getPhysicalWidth() != cur.getPhysicalWidth()
-                        || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
-                float diff = Math.abs(m.getRefreshRate() - hz);
-                if (diff < bestDiff) { best = m; bestDiff = diff; }
+            if (Math.abs(cur.getRefreshRate() - hz) < 0.5f) {
+                best = cur;
+            } else {
+                float bestDiff = 0.5f;
+                for (Display.Mode m : d.getSupportedModes()) {
+                    if (m.getPhysicalWidth() != cur.getPhysicalWidth()
+                            || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
+                    float diff = Math.abs(m.getRefreshRate() - hz);
+                    if (diff < bestDiff) { best = m; bestDiff = diff; }
+                }
             }
             if (best == null) {
+                RefreshRateLock.clear();
                 XLog.i("[session] il monitor non supporta " + cur.getPhysicalWidth() + "x"
                         + cur.getPhysicalHeight() + "@" + hz + "Hz, frequenza ignorata");
                 return;
             }
+            // La modalita' preferita da sola fissa solo la risoluzione (vedi
+            // RefreshRateLock): la frequenza la blocca il director corretto.
+            RefreshRateLock.set(displayId, best.getModeId(), best.getRefreshRate());
             if (best.getModeId() == cur.getModeId()) return;
             XposedHelpers.callMethod(d, "setUserPreferredDisplayMode", best);
             XLog.i("[session] frequenza del display " + displayId + " -> " + hz + "Hz (mode " + best.getModeId() + ")");

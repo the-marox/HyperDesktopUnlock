@@ -34,6 +34,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 safe("mirror-guard",  () -> SettingsGuardHooks.hook(lp));
                 safe("mirror-policy", () -> MirrorPolicyHooks.hook(lp));
                 safe("keys",          () -> AltTabHooks.hook(lp));
+                safe("refresh-lock",  () -> RefreshRateLock.hook(lp));
                 safe("control",       ModuleControl::startSystemServer);
                 Prefs.warmUp();
                 Diag.summary("system_server");
