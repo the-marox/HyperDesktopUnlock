@@ -45,9 +45,6 @@
     <string name="resolution_title">Risoluzione del monitor</string>
     <string name="resolution_summary">Risoluzione logica, es. 2560x1440 o 1920x1080. Più bassa = interfaccia più grande e GPU più scarica. 0 = nativa; vuoto = lascia com\'è.</string>
     <string name="resolution_invalid">Usa LARGHEZZAxALTEZZA (es. 1920x1080), oppure 0</string>
-    <string name="refresh_title">Frequenza del monitor (Hz)</string>
-    <string name="refresh_summary">Applicata solo se il monitor la supporta alla risoluzione attuale (es. 60). 0 = nativa; vuoto = lascia com\'è.</string>
-    <string name="refresh_invalid">Inserisci una frequenza (es. 60), oppure 0</string>
     <string name="choose_leave">Non cambiare</string>
     <string name="choose_native">Nativa</string>
     <string name="modes_hint">Collega il monitor per scegliere tra le modalità che supporta. Fino ad allora puoi digitarle.</string>

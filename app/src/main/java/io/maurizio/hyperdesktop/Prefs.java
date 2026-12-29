@@ -58,7 +58,7 @@ final class Prefs {
     static final String K_DENSITY        = "monitor_density";
     static final String K_SCALE          = "monitor_scale";   // "1.25" ecc.; assente = usa K_DENSITY
     static final String K_RESOLUTION     = "monitor_resolution";
-    static final String K_REFRESH        = "monitor_refresh";
+    static final String K_REFRESH        = "monitor_refresh";   // opzione tolta nella 1.16.0: letta solo per ripulire
     static final String K_MODES_CACHE    = "modes_cache";   // solo l'app: modalita' viste sull'ultimo monitor
     static final String K_KEEP_AWAKE     = "keep_awake";
     static final String K_FIT_STATUS_BAR = "monitor_fit_status_bar";
