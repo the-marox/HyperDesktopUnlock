@@ -5,6 +5,10 @@
  */
 package io.maurizio.hyperdesktop;
 
+import android.content.Context;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
+
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
@@ -34,6 +38,9 @@ final class RefreshRateLock {
     private static volatile float targetHz;
     private static volatile Object director;
     private static int failures;
+    /** Ultima modalita' gia' scritta nel log dal hook (per non ripetere la riga a ogni chiamata). */
+    private static volatile int loggedModeId = -1;
+    private static final long CHECK_DELAY_MS = 2500;
 
     static void hook(LoadPackageParam lp) {
         Class<?> c = XposedHelpers.findClassIfExists(
@@ -60,10 +67,16 @@ final class RefreshRateLock {
                     Object specs = p.getResult();
                     if (specs == null) return;
                     float hz = targetHz;
-                    XposedHelpers.setIntField(specs, "baseModeId", targetModeId);
+                    int mode = targetModeId;
+                    String before = loggedModeId != mode ? String.valueOf(specs) : null;
+                    XposedHelpers.setIntField(specs, "baseModeId", mode);
                     lock(XposedHelpers.getObjectField(specs, "primary"), hz);
                     lock(XposedHelpers.getObjectField(specs, "appRequest"), hz);
-                } catch (Throwable t) {
+                    if (before != null) {
+                        loggedModeId = mode;
+                        XLog.i("[refresh] modalita' desiderate del display " + id + " ("
+                                + p.thisObject.getClass().getName() + "): " + before + " -> " + specs);
+                    }                } catch (Throwable t) {
                     if (failures++ < 3) XLog.e("[refresh] correzione frequenza fallita", t);
                 }
             }
@@ -83,12 +96,34 @@ final class RefreshRateLock {
     }
 
     static void set(int displayId, int modeId, float hz) {
-        if (targetDisplay == displayId && targetModeId == modeId) return;
+        if (targetDisplay == displayId && targetModeId == modeId) { scheduleCheck(displayId); return; }
         targetModeId = modeId;
         targetHz = hz;
         targetDisplay = displayId;
+        loggedModeId = -1;
         XLog.i("[refresh] frequenza bloccata sul display " + displayId + ": " + hz + "Hz (mode " + modeId + ")");
         poke();
+        scheduleCheck(displayId);
+    }
+
+    /** Diagnostica: dopo il cambio, quale modalita' e' davvero attiva sul monitor. */
+    private static void scheduleCheck(final int displayId) {
+        try {
+            AltTabHooks.handler().postDelayed(new Runnable() {
+                @Override public void run() {
+                    try {
+                        Context ctx = AltTabHooks.systemContext();
+                        DisplayManager dm = ctx != null ? ctx.getSystemService(DisplayManager.class) : null;
+                        Display d = dm != null ? dm.getDisplay(displayId) : null;
+                        if (d == null) return;
+                        Display.Mode m = d.getMode();
+                        String ok = targetDisplay != displayId ? "" : (m.getModeId() == targetModeId ? " (OK)" : " (DIVERSA da mode " + targetModeId + ")");
+                        XLog.i("[refresh] modalita' attiva sul display " + displayId + ": mode " + m.getModeId()
+                                + " " + m.getPhysicalWidth() + "x" + m.getPhysicalHeight() + "@" + m.getRefreshRate() + "Hz" + ok);
+                    } catch (Throwable t) { XLog.e("[refresh] verifica modalita' fallita", t); }
+                }
+            }, CHECK_DELAY_MS);
+        } catch (Throwable ignored) {}
     }
 
     static void clear() {
@@ -102,12 +137,13 @@ final class RefreshRateLock {
     /** Fa ricalcolare al director le modalita' desiderate (e quindi richiamare il nostro hook). */
     private static void poke() {
         Object d = director;
-        if (d == null) return;
+        if (d == null) { XLog.i("[refresh] DisplayModeDirector non ancora visto: ricalcolo al prossimo cambio del display"); return; }
         try {
             Object lock = XposedHelpers.getObjectField(d, "mLock");
             synchronized (lock) {
                 XposedHelpers.callMethod(d, "notifyDesiredDisplayModeSpecsChangedLocked");
             }
+            XLog.i("[refresh] ricalcolo chiesto a " + d.getClass().getName());
         } catch (Throwable t) {
             if (failures++ < 3) XLog.e("[refresh] ricalcolo modalita' fallito", t);
         }
