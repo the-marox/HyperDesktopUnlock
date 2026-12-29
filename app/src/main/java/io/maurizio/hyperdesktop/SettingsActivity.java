@@ -135,6 +135,8 @@ public class SettingsActivity extends Activity {
         section(R.string.section_monitor);
         applyField(R.string.density_title, R.string.density_summary, R.string.density_invalid,
                    Prefs.K_DENSITY, InputType.TYPE_CLASS_NUMBER, NORM_DENSITY);
+        String[][] sc = scaleOptions();
+        choiceField(R.string.scale_title, R.string.scale_summary, Prefs.K_SCALE, sc[0], sc[1]);
         Modes modes = loadExternalModes();
         if (modes != null) {
             // monitor noto: si sceglie tra le modalita' supportate
@@ -796,6 +798,14 @@ public class SettingsActivity extends Activity {
         });
         root.addView(b, matchWidth());
         small(getString(summaryRes));
+    }
+
+    /** [labels, values]; value "" = usa il campo densita', altrimenti il fattore ("1.25"). */
+    private String[][] scaleOptions() {
+        List<String> labels = new ArrayList<>(), values = new ArrayList<>();
+        labels.add(getString(R.string.scale_off)); values.add("");
+        for (String f : MonitorScale.FACTORS) { labels.add(MonitorScale.label(f)); values.add(f); }
+        return new String[][] { labels.toArray(new String[0]), values.toArray(new String[0]) };
     }
 
     /**

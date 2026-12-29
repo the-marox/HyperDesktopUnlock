@@ -161,9 +161,15 @@ final class DesktopSession {
     }
 
     private static void applyDensity(int displayId) {
-        if (!Prefs.has(Prefs.K_DENSITY)) return;
-        int dpi = Prefs.density();
-        if (dpi == Prefs.DENSITY_INVALID) return;
+        int dpi;
+        int scaled = Prefs.has(Prefs.K_SCALE) ? Prefs.scaleDensity() : -1;
+        if (scaled > 0) {
+            dpi = scaled;   // il fattore di scala, se scelto, vale al posto del campo densita'
+        } else {
+            if (!Prefs.has(Prefs.K_DENSITY)) return;
+            dpi = Prefs.density();
+            if (dpi == Prefs.DENSITY_INVALID) return;
+        }
         if (dpi != 0 && (dpi < Prefs.DENSITY_MIN || dpi > Prefs.DENSITY_MAX)) {
             XLog.i("[session] densita' " + dpi + " fuori intervallo, ignorata"); return;
         }

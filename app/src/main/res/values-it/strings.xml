@@ -36,6 +36,9 @@
     <string name="density_title">Densità del monitor (dpi)</string>
     <string name="density_summary">Più alto = più grande. Sui monitor 4K di solito va bene tra 240 e 360. 0 = valore predefinito del monitor; lascia vuoto per non cambiarla mai.</string>
     <string name="density_invalid">Inserisci 0 o un valore tra 100 e 800</string>
+    <string name="scale_title">Scala del monitor</string>
+    <string name="scale_off">Usa il campo densità</string>
+    <string name="scale_summary">Come su Android: 1x = 160 dpi, 2x = 320 dpi. Se scegli una scala, vale al posto del campo densità qui sopra. Sui monitor 4K di solito va bene tra 1,5x e 2,25x.</string>
     <string name="field_apply">Applica</string>
     <string name="field_saved">Salvato. Applicato subito se il monitor è collegato, altrimenti al prossimo collegamento.</string>
     <string name="field_cleared">Fatto: il modulo non cambierà più questo parametro.</string>
