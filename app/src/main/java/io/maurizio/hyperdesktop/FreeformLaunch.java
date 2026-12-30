@@ -113,8 +113,95 @@ final class FreeformLaunch {
         }).size();
         XLog.i("[freeform] ordine delle finestre sul monitor: " + n + " hook");
         Diag.mark("freeform-order", n >= 2);
+        hookDockStart(cl);
     }
     private static volatile int orderLogged;
+
+    /**
+     * App gia' aperta riaperta dal dock (1.16.2). SmartDock senza Shizuku rilancia l'intent
+     * principale; il sistema riusa il task e lo mette primo nell'ordine del WindowManager
+     * (report del test 2), ma sul monitor la finestra resta disegnata sotto. In Android 17
+     * TaskDisplayArea.assignRootTaskOrdering assegna i livelli delle superfici dei task solo
+     * mentre costruisce una transizione della shell: se la transizione non arriva in fondo,
+     * l'ordine vero e quello disegnato restano diversi. Dopo ogni avvio dal dock, a
+     * transizioni finite, riassegniamo i livelli dall'ordine vero, con lo stesso metodo.
+     */
+    private static void hookDockStart(ClassLoader cl) {
+        Class<?> atms = XposedHelpers.findClassIfExists("com.android.server.wm.ActivityTaskManagerService", cl);
+        int n = atms == null ? 0 : XposedBridge.hookAllMethods(atms, "startActivity", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (!enabled || p.hasThrowable() || !ModuleState.enabled() || !fromDock(p.args)) return;
+                try {
+                    int ext = ExternalDisplayGate.externalId;
+                    if (ext <= 0 || !ExternalDisplayGate.present) return;
+                    AltTabHooks.handler().postDelayed(() -> restack(ext, 0), RESTACK_MS);
+                } catch (Throwable t) { if (restackErrors++ < 4) XLog.e("[freeform] avvio dal dock non controllato", t); }
+            }
+        }).size();
+        XLog.i("[freeform] app riaperte dal dock davanti alle altre: " + n + " hook");
+        Diag.mark("freeform-front", n > 0);
+    }
+
+    private static final int RESTACK_MS = 80;
+    private static final int RESTACK_TRIES = 25;   // circa 2 secondi
+    private static volatile int restackLogged, restackErrors;
+
+    /** Il pacchetto chiamante e' il primo argomento String di startActivity. */
+    private static boolean fromDock(Object[] args) {
+        for (Object a : args) if (a instanceof String) return a.equals(dockPkg);
+        return false;
+    }
+
+    /** Livelli delle superfici dei task del monitor = ordine del WindowManager (thread di AltTabHooks). */
+    private static void restack(int ext, int attempt) {
+        try {
+            if (!enabled || !ModuleState.enabled() || !ExternalDisplayGate.present || ExternalDisplayGate.externalId != ext) return;
+            Object wms = XposedHelpers.callStaticMethod(
+                    XposedHelpers.findClass("android.os.ServiceManager", null), "getService", "window");
+            String before, after;
+            boolean busy;
+            synchronized (XposedHelpers.getObjectField(wms, "mGlobalLock")) {
+                Object dc = XposedHelpers.callMethod(XposedHelpers.getObjectField(wms, "mRoot"), "getDisplayContent", ext);
+                if (dc == null) return;
+                Object tda = XposedHelpers.callMethod(dc, "getDefaultTaskDisplayArea");
+                Object tc = XposedHelpers.getObjectField(tda, "mTransitionController");
+                busy = Boolean.TRUE.equals(XposedHelpers.callMethod(tc, "isPlaying"))
+                        || XposedHelpers.getObjectField(tc, "mCollectingTransition") != null;
+                // durante una transizione le superfici sono della shell: si aspetta la fine
+                if (busy && attempt < RESTACK_TRIES) {
+                    AltTabHooks.handler().postDelayed(() -> restack(ext, attempt + 1), RESTACK_MS);
+                    return;
+                }
+                before = layers(tda);
+                try (android.view.SurfaceControl.Transaction t = new android.view.SurfaceControl.Transaction()) {
+                    XposedHelpers.setBooleanField(tc, "mBuildingTransitionLayers", true);
+                    try {
+                        // anche i livelli che il WindowManager crede gia' giusti
+                        XposedHelpers.setBooleanField(tc, "mBuildingFinishLayers", true);
+                        XposedHelpers.callMethod(tda, "assignRootTaskOrdering", t);
+                    } finally {
+                        XposedHelpers.setBooleanField(tc, "mBuildingFinishLayers", false);
+                        XposedHelpers.setBooleanField(tc, "mBuildingTransitionLayers", false);
+                    }
+                    t.apply();
+                }
+                after = layers(tda);
+            }
+            if (restackLogged < 30) {
+                restackLogged++;
+                XLog.i("[freeform] clic sul dock: livelli dal basso" + before + (after.equals(before) ? " (riapplicati)" : " ->" + after)
+                        + ", attesa " + attempt + (busy ? ", transizione ancora in corso" : ""));
+            }
+        } catch (Throwable t) { if (restackErrors++ < 4) XLog.e("[freeform] livelli delle finestre non riassegnati", t); }
+    }
+
+    /** "task=livello" dei figli della TaskDisplayArea, dal piu' basso nell'ordine vero. */
+    private static String layers(Object tda) {
+        StringBuilder sb = new StringBuilder();
+        for (Object c : (java.util.List<?>) XposedHelpers.getObjectField(tda, "mChildren"))
+            sb.append(' ').append(intCall(c, "getRootTaskId", -1)).append('=').append(XposedHelpers.getIntField(c, "mLastLayer"));
+        return sb.toString();
+    }
 
     /** Task sul monitor (lock del WindowManager: solo campi e getter). */
     private static boolean onMonitor(Object task) {
