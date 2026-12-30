@@ -200,20 +200,50 @@ final class FreeformWindowsUi {
         Object info = XposedHelpers.callMethod(XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository"),
                 "getMiuiFreeformTaskInfo", taskId);
         if (info == null) return false;
-        if (scaled.get(taskId) == info) return true;          // questa finestra e' gia' sistemata
+        Object old = scaled.get(taskId);
+        if (old == info) return true;                          // questa finestra e' gia' sistemata
         int d = displayOf(info);
         if (d < 0) return false;
         if (d == 0) return true;                               // telefono: scala di HyperOS
         Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
         float scale = scaleOf(info, ti);
-        if (firstScaleLogged++ < 24) XLog.i("[windows] task " + taskId + " nella shell sul display " + d + ", scala " + scale);
-        if (scale == 1f) { remember(taskId, info); return true; }
-        Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(ti, "configuration"), "windowConfiguration");
-        Rect b = (Rect) XposedHelpers.callMethod(wc, "getBounds");
-        if (b == null || b.isEmpty()) return false;
-        if (!toBounds(shell, taskId, d, new Rect(b))) return false;
+        Rect b = boundsOf(ti);
+        // Finestra che torna sul monitor (cavo staccato e ricollegato, 30 dic 2026): HyperOS
+        // la rimette con limiti da telefono (720x1792) e disegnata al 70%, anche se la shell
+        // legge gia' scala 1. Si riporta dove stava sul monitor, col percorso di toBounds
+        // che rifa' anche la scala della superficie.
+        Rect back = old != null ? previousBounds(old, taskId, d) : null;
+        if (firstScaleLogged++ < 24) XLog.i("[windows] task " + taskId + " nella shell sul display " + d + ", scala " + scale
+                + ", limiti " + b + (back != null ? ", torna a " + back : ""));
+        if (scale == 1f && back == null) { remember(taskId, info); return true; }
+        Rect target = back != null ? back : b;
+        if (target == null || target.isEmpty()) return false;
+        if (!toBounds(shell, taskId, d, new Rect(target))) return false;
         remember(taskId, info);
         return true;
+    }
+
+    /** Ultimi limiti del monitor dati da toBounds a ogni task: {display, l, t, r, b}. */
+    private static final java.util.Map<Integer, int[]> monitorBounds = new java.util.HashMap<>();
+
+    /** Dove stava il task sul display d prima di lasciarlo (vecchia finestra della shell o toBounds). */
+    private static Rect previousBounds(Object oldInfo, int taskId, int d) {
+        try {
+            if (displayOf(oldInfo) == d) {
+                Rect r = boundsOf(XposedHelpers.callMethod(oldInfo, "getTaskInfo"));
+                if (r != null && !r.isEmpty()) return r;
+            }
+        } catch (Throwable ignored) {}
+        int[] m = monitorBounds.get(taskId);
+        return m != null && m[0] == d ? new Rect(m[1], m[2], m[3], m[4]) : null;
+    }
+
+    private static Rect boundsOf(Object taskInfo) {
+        try {
+            Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(taskInfo, "configuration"), "windowConfiguration");
+            Rect r = (Rect) XposedHelpers.callMethod(wc, "getBounds");
+            return r != null ? new Rect(r) : null;
+        } catch (Throwable t) { return null; }
     }
 
     private static void remember(int taskId, Object info) {
@@ -485,6 +515,8 @@ final class FreeformWindowsUi {
         if (looper != null) new Handler(looper).postDelayed(new Runnable() {
             @Override public void run() { crop(leash, w, h); }
         }, 450);
+        if (monitorBounds.size() > 64) monitorBounds.clear();
+        monitorBounds.put(taskId, new int[] { displayId, bounds.left, bounds.top, bounds.right, bounds.bottom });
         XLog.i("[windows] shell: task " + taskId + " -> " + bounds + " (scala " + scale + " -> 1)");
         return true;
     }
