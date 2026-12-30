@@ -113,8 +113,67 @@ final class FreeformLaunch {
         }).size();
         XLog.i("[freeform] ordine delle finestre sul monitor: " + n + " hook");
         Diag.mark("freeform-order", n >= 2);
+        hookReuseToFront(cl);
     }
     private static volatile int orderLogged;
+
+    /**
+     * App gia' aperta riaperta dal dock (1.16.2). SmartDock senza Shizuku non conosce i task:
+     * al clic su un'app che ha gia' una finestra rilancia l'intent principale
+     * (startActivity con display e modalita' freeform), e ActivityStarter riusa il task
+     * esistente (recycleTask -> setTargetRootTaskIfNeeded). Sul monitor la finestra
+     * restava dietro a quella aperta dopo: il task non veniva spostato davanti.
+     * Dopo setTargetRootTaskIfNeeded, se il task riusato e' una finestra libera sul monitor,
+     * l'avvio viene dal dock e il task non e' il primo del suo display, lo portiamo davanti
+     * (Task.moveToFront, dentro la stessa transizione di avvio) e lo segniamo come spostato,
+     * cosi' ActivityStarter riprende l'attivita' giusta. Il log dice cosa aveva deciso il
+     * sistema, per capire la causa se non bastasse.
+     */
+    private static void hookReuseToFront(ClassLoader cl) {
+        Class<?> st = XposedHelpers.findClassIfExists("com.android.server.wm.ActivityStarter", cl);
+        int n = st == null ? 0 : XposedBridge.hookAllMethods(st, "setTargetRootTaskIfNeeded", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (!enabled || p.hasThrowable() || p.args.length < 1 || p.args[0] == null || !ModuleState.enabled()) return;
+                try { raiseReused(p.thisObject, p.args[0]); }
+                catch (Throwable t) { if (frontLogged++ < 4) XLog.e("[freeform] app riaperta non portata davanti", t); }
+            }
+        }).size();
+        XLog.i("[freeform] app riaperte dal dock davanti alle altre: " + n + " hook");
+        Diag.mark("freeform-front", n > 0);
+    }
+    private static volatile int frontLogged;
+
+    private static void raiseReused(Object starter, Object intentActivity) {
+        Object task = XposedHelpers.callMethod(intentActivity, "getTask");
+        if (task == null) return;
+        Object root = XposedHelpers.callMethod(task, "getRootTask");
+        if (root == null) root = task;
+        if (!onMonitor(root) || intCall(root, "getWindowingMode", -1) != WINDOWING_MODE_FREEFORM) return;
+        Object started = fieldOrNull(starter, "mStartActivity");
+        String from = started != null ? (String) fieldOrNull(started, "launchedFromPackage") : null;
+        if (from == null || !from.equals(dockPkg)) return;
+        Object tda = XposedHelpers.callMethod(root, "getDisplayArea");
+        Object top = tda != null ? XposedHelpers.callMethod(tda, "getTopRootTask") : null;
+        int id = intCall(root, "getRootTaskId", -1);
+        Object moved = fieldOrNull(starter, "mMovedToFront");
+        String why = "spostato=" + moved + " evita=" + fieldOrNull(starter, "mAvoidMoveToFront")
+                + "/" + fieldOrNull(starter, "mCanMoveToFrontCode");
+        if (top == root || top == null) {
+            if (frontLogged < 20) { frontLogged++; XLog.i("[freeform] task " + id + " riaperto dal dock: gia' davanti (" + why + ")"); }
+            return;
+        }
+        String above = String.valueOf(fieldOrNull(top, "affinity"));
+        XposedHelpers.callMethod(root, "moveToFront", "hyperdesktop: riaperta dal dock");
+        try { XposedHelpers.setBooleanField(starter, "mMovedToFront", true); } catch (Throwable ignored) {}
+        if (frontLogged < 20) {
+            frontLogged++;
+            XLog.i("[freeform] task " + id + " riaperto dal dock era dietro a " + above + ": portato davanti (" + why + ")");
+        }
+    }
+
+    private static Object fieldOrNull(Object o, String f) {
+        try { return XposedHelpers.getObjectField(o, f); } catch (Throwable t) { return null; }
+    }
 
     /** Task sul monitor (lock del WindowManager: solo campi e getter). */
     private static boolean onMonitor(Object task) {
