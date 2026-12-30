@@ -98,6 +98,16 @@ public final class WindowGeometryTest {
         check(WindowGeometry.snapZone(1900, 1200, 3840, 2096, 300, 8) == WindowGeometry.SNAP_NONE, "middle: no snap");
         check(WindowGeometry.snapZone(0, 100, 3840, 2096, 300, 8) == WindowGeometry.SNAP_NONE, "status bar: HyperOS full screen");
         eq(WindowGeometry.half(false, 3840, 2096, 300), WindowGeometry.snapRect(WindowGeometry.SNAP_RIGHT, 3840, 2096, 300));
+        // dock bounds computed with the phone's screen (1200x2670) for a 4K monitor
+        eq(new int[] {768, 299, 3072, 1748}, WindowGeometry.fromPhone(new int[] {240, 369, 960, 2161}, 1200, 2670, 3840, 2160));
+        // same with the phone in landscape, and left/right halves
+        eq(new int[] {768, 299, 3072, 1748}, WindowGeometry.fromPhone(new int[] {534, 166, 2136, 971}, 1200, 2670, 3840, 2160));
+        eq(new int[] {0, 113, 1920, 2042}, WindowGeometry.fromPhone(new int[] {0, 140, 600, 2524}, 1200, 2670, 3840, 2160));
+        eq(new int[] {1920, 113, 3840, 2042}, WindowGeometry.fromPhone(new int[] {600, 140, 1200, 2524}, 1200, 2670, 3840, 2160));
+        // bounds already made for the monitor stay as they are (4K, and 1080p smaller than the phone)
+        check(WindowGeometry.fromPhone(new int[] {768, 296, 3072, 1724}, 1200, 2670, 3840, 2160) == null, "4K bounds kept");
+        check(WindowGeometry.fromPhone(new int[] {0, 60, 960, 1000}, 1200, 2670, 1920, 1080) == null, "1080p left half kept");
+        check(WindowGeometry.fromPhone(new int[] {100, 300, 900, 1500}, 1200, 2670, 3840, 2160) == null, "unknown bounds kept");
         check(WindowGeometry.snapRect(WindowGeometry.SNAP_NONE, 3840, 2096, 300) == null, "no rect without zone");
     }
 

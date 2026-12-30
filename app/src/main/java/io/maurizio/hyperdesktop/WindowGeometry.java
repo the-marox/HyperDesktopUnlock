@@ -50,6 +50,35 @@ final class WindowGeometry {
         return centered(w, h, dw, dh, top);
     }
 
+    /**
+     * Limiti chiesti dal dock per il monitor ma calcolati con le misure del telefono
+     * (SmartDock dopo aver ricollegato il cavo, 30 dic 2026: 240,369-960,2161 = il suo
+     * formato standard, un quinto di margine, su 1200x2670 invece di 3840x2160).
+     * Restituisce gli stessi limiti in proporzione sul monitor mw x mh, o null se non
+     * sono del telefono. pw x ph e' il telefono; vale anche ruotato.
+     */
+    static int[] fromPhone(int[] r, int pw, int ph, int mw, int mh) {
+        if (isEmpty(r) || pw <= 0 || ph <= 0 || mw <= 0 || mh <= 0) return null;
+        if (madeFor(r, mw, mh)) return null;
+        int w, h;
+        if (madeFor(r, pw, ph)) { w = pw; h = ph; }
+        else if (madeFor(r, ph, pw)) { w = ph; h = pw; }
+        else return null;
+        return new int[] { scaled(r[0], w, mw), scaled(r[1], h, mh), scaled(r[2], w, mw), scaled(r[3], h, mh) };
+    }
+
+    /** Limiti centrati, a tutta larghezza o a meta' di uno schermo w x h? (2 px di arrotondamento) */
+    private static boolean madeFor(int[] r, int w, int h) {
+        if (r[0] < 0 || r[1] < 0 || r[2] > w + 2 || r[3] > h + 2) return false;
+        return Math.abs(r[0] + r[2] - w) <= 2                          // centrati o a tutta larghezza
+                || r[0] <= 2 && Math.abs(r[2] - w / 2) <= 2            // meta' sinistra
+                || Math.abs(r[0] - w / 2) <= 2 && Math.abs(r[2] - w) <= 2;   // meta' destra
+    }
+
+    private static int scaled(int v, int from, int to) {
+        return Math.min(to, Math.round(v * (float) to / from));
+    }
+
     /** Rettangolo w x h centrato nell'area utile (sotto {@code top}). */
     static int[] centered(int w, int h, int dw, int dh, int top) {
         w = Math.min(w, dw);
