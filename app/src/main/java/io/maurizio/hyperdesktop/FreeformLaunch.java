@@ -119,15 +119,12 @@ final class FreeformLaunch {
 
     /**
      * App gia' aperta riaperta dal dock (1.16.2). SmartDock senza Shizuku non conosce i task:
-     * al clic su un'app che ha gia' una finestra rilancia l'intent principale
-     * (startActivity con display e modalita' freeform), e ActivityStarter riusa il task
-     * esistente (recycleTask -> setTargetRootTaskIfNeeded). Sul monitor la finestra
-     * restava dietro a quella aperta dopo: il task non veniva spostato davanti.
-     * Dopo setTargetRootTaskIfNeeded, se il task riusato e' una finestra libera sul monitor,
-     * l'avvio viene dal dock e il task non e' il primo del suo display, lo portiamo davanti
-     * (Task.moveToFront, dentro la stessa transizione di avvio) e lo segniamo come spostato,
-     * cosi' ActivityStarter riprende l'attivita' giusta. Il log dice cosa aveva deciso il
-     * sistema, per capire la causa se non bastasse.
+     * al clic su un'app gia' aperta rilancia l'intent principale. In AOSP 17 ActivityStarter
+     * riusa il task e lo porta davanti (setTargetRootTaskIfNeeded), e sul test 1 e' andata
+     * cosi' per un task ridotto a icona. Per una finestra visibile ma coperta il report non
+     * mostrava nulla: la causa in HyperOS non e' ancora nota. Per questo ci sono due punti:
+     * qui dentro ActivityStarter, e un controllo a cose fatte (hookDockStart) che non
+     * dipende dalla strada presa dal sistema.
      */
     private static void hookReuseToFront(ClassLoader cl) {
         Class<?> st = XposedHelpers.findClassIfExists("com.android.server.wm.ActivityStarter", cl);
@@ -138,10 +135,80 @@ final class FreeformLaunch {
                 catch (Throwable t) { if (frontLogged++ < 4) XLog.e("[freeform] app riaperta non portata davanti", t); }
             }
         }).size();
-        XLog.i("[freeform] app riaperte dal dock davanti alle altre: " + n + " hook");
-        Diag.mark("freeform-front", n > 0);
+        int m = hookDockStart(cl);
+        XLog.i("[freeform] app riaperte dal dock davanti alle altre: " + n + " hook, avvii dal dock " + m);
+        Diag.mark("freeform-front", n > 0 && m > 0);
     }
     private static volatile int frontLogged;
+    private static volatile int startLogged;
+
+    /** Ingresso di Context.startActivity e di ActivityManager.moveTaskToFront in system_server. */
+    private static int hookDockStart(ClassLoader cl) {
+        Class<?> atms = XposedHelpers.findClassIfExists("com.android.server.wm.ActivityTaskManagerService", cl);
+        if (atms == null) return 0;
+        int n = XposedBridge.hookAllMethods(atms, "startActivity", new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (!enabled || !ModuleState.enabled() || !fromDock(p.args)) return;
+                try {
+                    int ext = ExternalDisplayGate.externalId;
+                    if (ext <= 0 || !ExternalDisplayGate.present) return;
+                    String pkg = null;
+                    for (Object a : p.args) if (a instanceof android.content.Intent) {
+                        android.content.Intent i = (android.content.Intent) a;
+                        pkg = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
+                        break;
+                    }
+                    if (startLogged < 40) {
+                        startLogged++;
+                        XLog.i("[freeform] clic sul dock: avvio di " + pkg + ", risultato "
+                                + (p.hasThrowable() ? p.getThrowable().toString() : String.valueOf(p.getResult())));
+                    }
+                    if (pkg == null || pkg.equals(dockPkg) || p.hasThrowable()) return;
+                    final String target = pkg;
+                    AltTabHooks.handler().postDelayed(() -> checkFront(ext, target, true), 200);
+                } catch (Throwable t) { if (frontLogged++ < 4) XLog.e("[freeform] avvio dal dock non controllato", t); }
+            }
+        }).size();
+        XposedBridge.hookAllMethods(atms, "moveTaskToFront", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!enabled || startLogged >= 40 || !ModuleState.enabled() || !fromDock(p.args)) return;
+                startLogged++;
+                XLog.i("[freeform] clic sul dock: richiamo del task " + (p.args.length > 2 ? p.args[2] : "?"));
+            }
+        });
+        return n;
+    }
+
+    /** Il pacchetto chiamante e' il primo argomento String di entrambi i metodi. */
+    private static boolean fromDock(Object[] args) {
+        for (Object a : args) if (a instanceof String) return a.equals(dockPkg);
+        return false;
+    }
+
+    /** Thread di AltTabHooks, senza lock: la finestra dell'app cliccata e' la prima del monitor? */
+    private static void checkFront(int ext, String pkg, boolean fix) {
+        try {
+            if (!enabled || !ExternalDisplayGate.present || ExternalDisplayGate.externalId != ext) return;
+            StringBuilder order = new StringBuilder();
+            int first = -1, target = -1;
+            for (android.app.ActivityManager.RunningTaskInfo t : AltTabHooks.appTasks(ext)) {
+                android.content.ComponentName c = t.baseActivity != null ? t.baseActivity : t.topActivity;
+                String name = c != null ? c.getPackageName() : "?";
+                if (first < 0) first = t.taskId;
+                if (target < 0 && pkg.equals(name)) target = t.taskId;
+                order.append(' ').append(t.taskId).append('=').append(name);
+            }
+            boolean raise = fix && target >= 0 && target != first;
+            if (startLogged < 40) {
+                startLogged++;
+                XLog.i("[freeform] " + pkg + (target < 0 ? ": nessuna finestra sul monitor" : target == first ? ": davanti" : ": dietro")
+                        + (raise ? ", la porto davanti" : "") + "; ordine:" + order);
+            }
+            if (!raise) return;
+            AltTabHooks.moveToFront(target);
+            AltTabHooks.handler().postDelayed(() -> checkFront(ext, pkg, false), 400);
+        } catch (Throwable t) { if (frontLogged++ < 4) XLog.e("[freeform] ordine sul monitor non controllato", t); }
+    }
 
     private static void raiseReused(Object starter, Object intentActivity) {
         Object task = XposedHelpers.callMethod(intentActivity, "getTask");
