@@ -153,10 +153,18 @@ final class FreeformWindowsUi {
 
     /**
      * La shell riceve le finestre nuove del monitor con la scala di HyperOS 0.7 (calcolata
-     * col telefono). La prima volta che una finestra del monitor entra nella sua lista,
-     * la rimettiamo a scala 1 agli stessi limiti col percorso di toBounds.
+     * col telefono). Ogni volta che una finestra del monitor entra nella sua lista la
+     * rimettiamo a scala 1 agli stessi limiti col percorso di toBounds.
+     *
+     * Fino alla 1.16.0 la correzione si faceva una volta sola per numero di task: un'app
+     * riaperta dal dock col task ancora vivo (stesso id, finestra libera nuova) restava al
+     * 70%, con le scritte piccole (30 dic 2026, impostazioni del modulo e YT Morphe). Ora
+     * si ricorda l'oggetto MiuiFreeformModeTaskInfo gia' sistemato, che la shell crea nuovo
+     * per ogni finestra, e si riprova qualche volta se la finestra non e' ancora pronta.
      */
-    private static final java.util.Set<Integer> scaled = new java.util.HashSet<>();
+    private static final java.util.Map<Integer, Object> scaled = new java.util.HashMap<>();
+    private static final long[] FIRST_SCALE_DELAYS = {300, 700, 1500};
+    private static int firstScaleLogged;
 
     private static void hookFirstScale() {
         Class<?> repo = XposedHelpers.findClassIfExists(REPOSITORY, cl);
@@ -166,31 +174,51 @@ final class FreeformWindowsUi {
                 if (!ModuleState.enabled() || !Prefs.freeformLaunch()) return;
                 Integer id = null;
                 for (Object a : p.args) if (a instanceof Integer) { id = (Integer) a; break; }
-                if (id == null || !scaled.add(id)) return;
-                final int taskId = id;
+                if (id == null) return;
                 Looper looper = Looper.myLooper();
                 if (looper == null) return;
-                new Handler(looper).postDelayed(new Runnable() {
+                final int taskId = id;
+                final Handler h = new Handler(looper);
+                h.postDelayed(new Runnable() {
+                    int attempt;
                     @Override public void run() {
                         try {
-                            Object shell = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, cl), "getInstance");
-                            Object info = XposedHelpers.callMethod(XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository"),
-                                    "getMiuiFreeformTaskInfo", taskId);
-                            if (info == null) return;
-                            int d = displayOf(info);
-                            if (d <= 0) return;
-                            Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
-                            if (scaleOf(info, ti) == 1f) return;
-                            Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(ti, "configuration"), "windowConfiguration");
-                            Rect b = (Rect) XposedHelpers.callMethod(wc, "getBounds");
-                            if (b == null || b.isEmpty()) return;
-                            toBounds(shell, taskId, d, new Rect(b));
-                        } catch (Throwable t) { if (logged++ < 5) XLog.e("[windows] scala 1 della finestra nuova fallita", t); }
+                            if (firstScale(taskId)) return;
+                        } catch (Throwable t) { if (logged++ < 5) XLog.e("[windows] scala 1 della finestra nuova fallita", t); return; }
+                        if (++attempt < FIRST_SCALE_DELAYS.length) h.postDelayed(this, FIRST_SCALE_DELAYS[attempt]);
+                        else if (firstScaleLogged++ < 8) XLog.i("[windows] task " + taskId + ": finestra non pronta, scala lasciata a HyperOS");
                     }
-                }, 300);
+                }, FIRST_SCALE_DELAYS[0]);
             }
         }).size();
         XLog.i("[windows] scala 1 per le finestre nuove del monitor: " + n + " hook");
+    }
+
+    /** true = fatto o niente da fare; false = finestra non ancora pronta, riprovare. */
+    private static boolean firstScale(int taskId) {
+        Object shell = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, cl), "getInstance");
+        Object info = XposedHelpers.callMethod(XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository"),
+                "getMiuiFreeformTaskInfo", taskId);
+        if (info == null) return false;
+        if (scaled.get(taskId) == info) return true;          // questa finestra e' gia' sistemata
+        int d = displayOf(info);
+        if (d < 0) return false;
+        if (d == 0) return true;                               // telefono: scala di HyperOS
+        Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
+        float scale = scaleOf(info, ti);
+        if (firstScaleLogged++ < 24) XLog.i("[windows] task " + taskId + " nella shell sul display " + d + ", scala " + scale);
+        if (scale == 1f) { remember(taskId, info); return true; }
+        Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(ti, "configuration"), "windowConfiguration");
+        Rect b = (Rect) XposedHelpers.callMethod(wc, "getBounds");
+        if (b == null || b.isEmpty()) return false;
+        if (!toBounds(shell, taskId, d, new Rect(b))) return false;
+        remember(taskId, info);
+        return true;
+    }
+
+    private static void remember(int taskId, Object info) {
+        if (scaled.size() > 64) scaled.clear();
+        scaled.put(taskId, info);
     }
 
     /**
