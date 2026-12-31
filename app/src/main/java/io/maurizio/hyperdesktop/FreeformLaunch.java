@@ -129,6 +129,11 @@ final class FreeformLaunch {
     private static void hookDockStart(ClassLoader cl) {
         Class<?> atms = XposedHelpers.findClassIfExists("com.android.server.wm.ActivityTaskManagerService", cl);
         int n = atms == null ? 0 : XposedBridge.hookAllMethods(atms, "startActivity", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (!enabled || !ModuleState.enabled() || !fromDock(p.args)) return;
+                try { fixDockBounds(p.args); }
+                catch (Throwable t) { if (boundsErrors++ < 4) XLog.e("[freeform] limiti chiesti dal dock non controllati", t); }
+            }
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (!enabled || p.hasThrowable() || !ModuleState.enabled() || !fromDock(p.args)) return;
                 try {
@@ -140,6 +145,42 @@ final class FreeformLaunch {
         }).size();
         XLog.i("[freeform] app riaperte dal dock davanti alle altre: " + n + " hook");
         Diag.mark("freeform-front", n > 0);
+    }
+
+    private static final String KEY_BOUNDS = "android:activity.launchBounds";
+    private static final String KEY_DISPLAY = "android.activity.launchDisplayId";
+    private static volatile int boundsLogged, boundsErrors;
+
+    /**
+     * Finestre "a forma di telefono" (30 dic 2026): dopo aver ricollegato il monitor
+     * SmartDock calcola i limiti di avvio con lo schermo del telefono. Li riportiamo in
+     * proporzione sul monitor nelle opzioni, prima che il sistema le legga: vale sia per
+     * i task nuovi sia per quelli gia' aperti. Fuori dal lock del WindowManager.
+     */
+    private static void fixDockBounds(Object[] args) {
+        int ext = ExternalDisplayGate.externalId;
+        if (ext <= 0 || !ExternalDisplayGate.present) return;
+        android.os.Bundle o = null;
+        for (Object a : args) if (a instanceof android.os.Bundle) o = (android.os.Bundle) a;
+        if (o == null || o.getInt(KEY_DISPLAY, ext) != ext) return;
+        Object v = o.getParcelable(KEY_BOUNDS);
+        if (!(v instanceof Rect)) return;
+        Rect r = (Rect) v;
+        android.graphics.Point phone = new android.graphics.Point(), mon = new android.graphics.Point();
+        long id = android.os.Binder.clearCallingIdentity();
+        try {
+            android.hardware.display.DisplayManager dm = AltTabHooks.systemContext()
+                    .getSystemService(android.hardware.display.DisplayManager.class);
+            android.view.Display dp = dm.getDisplay(0), de = dm.getDisplay(ext);
+            if (dp == null || de == null) return;
+            dp.getRealSize(phone);
+            de.getRealSize(mon);
+        } finally { android.os.Binder.restoreCallingIdentity(id); }
+        int[] n = WindowGeometry.fromPhone(new int[] { r.left, r.top, r.right, r.bottom }, phone.x, phone.y, mon.x, mon.y);
+        Rect to = n != null ? new Rect(n[0], n[1], n[2], n[3]) : null;
+        if (to != null) o.putParcelable(KEY_BOUNDS, to);
+        if (boundsLogged++ < 20) XLog.i("[freeform] limiti chiesti dal dock: " + r
+                + (to != null ? ", misure del telefono " + phone.x + "x" + phone.y + " -> " + to : ""));
     }
 
     private static final int RESTACK_MS = 80;

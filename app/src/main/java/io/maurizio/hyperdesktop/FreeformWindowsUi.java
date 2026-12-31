@@ -195,25 +195,86 @@ final class FreeformWindowsUi {
     }
 
     /** true = fatto o niente da fare; false = finestra non ancora pronta, riprovare. */
-    private static boolean firstScale(int taskId) {
+    private static boolean firstScale(final int taskId) {
         Object shell = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, cl), "getInstance");
         Object info = XposedHelpers.callMethod(XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository"),
                 "getMiuiFreeformTaskInfo", taskId);
         if (info == null) return false;
-        if (scaled.get(taskId) == info) return true;          // questa finestra e' gia' sistemata
-        int d = displayOf(info);
+        Object old = scaled.get(taskId);
+        if (old == info) return true;                          // questa finestra e' gia' sistemata
+        final int d = displayOf(info);
         if (d < 0) return false;
         if (d == 0) return true;                               // telefono: scala di HyperOS
         Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
         float scale = scaleOf(info, ti);
-        if (firstScaleLogged++ < 24) XLog.i("[windows] task " + taskId + " nella shell sul display " + d + ", scala " + scale);
-        if (scale == 1f) { remember(taskId, info); return true; }
-        Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(ti, "configuration"), "windowConfiguration");
-        Rect b = (Rect) XposedHelpers.callMethod(wc, "getBounds");
-        if (b == null || b.isEmpty()) return false;
-        if (!toBounds(shell, taskId, d, new Rect(b))) return false;
+        Rect b = boundsOf(ti);
+        // Finestra che torna sul monitor (cavo staccato e ricollegato, 30 dic 2026): HyperOS
+        // la rimette con limiti da telefono (720x1792) e disegnata al 70%, anche se la shell
+        // legge gia' scala 1. Si riporta dove stava sul monitor, col percorso di toBounds
+        // che rifa' anche la scala della superficie.
+        Rect back = old != null ? previousBounds(old, taskId, d) : null;
+        if (firstScaleLogged++ < 24) XLog.i("[windows] task " + taskId + " nella shell sul display " + d + ", scala " + scale
+                + ", limiti " + b + (back != null ? ", torna a " + back : ""));
+        // Anche con scala 1: un'app gia' aperta sul telefono (31 dic 2026, Brave) entra nella
+        // shell con scala 1 ma la superficie resta al 70% lasciato dalla transizione.
+        Rect target = back != null ? back : b;
+        if (target == null || target.isEmpty()) return false;
+        if (!toBounds(shell, taskId, d, new Rect(target))) return false;
         remember(taskId, info);
+        Looper looper = Looper.myLooper();
+        if (looper != null) for (long ms : SURFACE_CHECKS) {
+            final Object window = info;
+            new Handler(looper).postDelayed(new Runnable() {
+                @Override public void run() { fullSizeSurface(taskId, window, d); }
+            }, ms);
+        }
         return true;
+    }
+
+    /** La transizione di apertura puo' finire dopo firstScale e rimettere la superficie al 70%. */
+    private static final long[] SURFACE_CHECKS = {700, 1500};
+
+    /** Superficie di una finestra del monitor a grandezza piena, se la shell la crede a scala 1. */
+    private static void fullSizeSurface(int taskId, Object window, int d) {
+        try {
+            if (!ModuleState.enabled()) return;
+            Object shell = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, cl), "getInstance");
+            Object info = XposedHelpers.callMethod(XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository"),
+                    "getMiuiFreeformTaskInfo", taskId);
+            if (info != window || displayOf(info) != d) return;   // chiusa, a tutto schermo o sul telefono
+            Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
+            Rect b = boundsOf(ti);
+            if (scaleOf(info, ti) != 1f || b == null || b.isEmpty()) return;
+            Object leash = XposedHelpers.callMethod(info, "getLeash");
+            if (!(leash instanceof SurfaceControl) || !((SurfaceControl) leash).isValid()) return;
+            SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+            t.setScale((SurfaceControl) leash, 1f, 1f);
+            t.setCrop((SurfaceControl) leash, new Rect(0, 0, b.width(), b.height()));
+            t.apply();
+        } catch (Throwable e) { if (logged++ < 5) XLog.e("[windows] superficie della finestra non riportata a scala 1", e); }
+    }
+
+    /** Ultimi limiti del monitor dati da toBounds a ogni task: {display, l, t, r, b}. */
+    private static final java.util.Map<Integer, int[]> monitorBounds = new java.util.HashMap<>();
+
+    /** Dove stava il task sul display d prima di lasciarlo (vecchia finestra della shell o toBounds). */
+    private static Rect previousBounds(Object oldInfo, int taskId, int d) {
+        try {
+            if (displayOf(oldInfo) == d) {
+                Rect r = boundsOf(XposedHelpers.callMethod(oldInfo, "getTaskInfo"));
+                if (r != null && !r.isEmpty()) return r;
+            }
+        } catch (Throwable ignored) {}
+        int[] m = monitorBounds.get(taskId);
+        return m != null && m[0] == d ? new Rect(m[1], m[2], m[3], m[4]) : null;
+    }
+
+    private static Rect boundsOf(Object taskInfo) {
+        try {
+            Object wc = XposedHelpers.getObjectField(XposedHelpers.getObjectField(taskInfo, "configuration"), "windowConfiguration");
+            Rect r = (Rect) XposedHelpers.callMethod(wc, "getBounds");
+            return r != null ? new Rect(r) : null;
+        } catch (Throwable t) { return null; }
     }
 
     private static void remember(int taskId, Object info) {
@@ -485,6 +546,8 @@ final class FreeformWindowsUi {
         if (looper != null) new Handler(looper).postDelayed(new Runnable() {
             @Override public void run() { crop(leash, w, h); }
         }, 450);
+        if (monitorBounds.size() > 64) monitorBounds.clear();
+        monitorBounds.put(taskId, new int[] { displayId, bounds.left, bounds.top, bounds.right, bounds.bottom });
         XLog.i("[windows] shell: task " + taskId + " -> " + bounds + " (scala " + scale + " -> 1)");
         return true;
     }
