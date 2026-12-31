@@ -195,14 +195,14 @@ final class FreeformWindowsUi {
     }
 
     /** true = fatto o niente da fare; false = finestra non ancora pronta, riprovare. */
-    private static boolean firstScale(int taskId) {
+    private static boolean firstScale(final int taskId) {
         Object shell = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, cl), "getInstance");
         Object info = XposedHelpers.callMethod(XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository"),
                 "getMiuiFreeformTaskInfo", taskId);
         if (info == null) return false;
         Object old = scaled.get(taskId);
         if (old == info) return true;                          // questa finestra e' gia' sistemata
-        int d = displayOf(info);
+        final int d = displayOf(info);
         if (d < 0) return false;
         if (d == 0) return true;                               // telefono: scala di HyperOS
         Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
@@ -215,12 +215,43 @@ final class FreeformWindowsUi {
         Rect back = old != null ? previousBounds(old, taskId, d) : null;
         if (firstScaleLogged++ < 24) XLog.i("[windows] task " + taskId + " nella shell sul display " + d + ", scala " + scale
                 + ", limiti " + b + (back != null ? ", torna a " + back : ""));
-        if (scale == 1f && back == null) { remember(taskId, info); return true; }
+        // Anche con scala 1: un'app gia' aperta sul telefono (31 dic 2026, Brave) entra nella
+        // shell con scala 1 ma la superficie resta al 70% lasciato dalla transizione.
         Rect target = back != null ? back : b;
         if (target == null || target.isEmpty()) return false;
         if (!toBounds(shell, taskId, d, new Rect(target))) return false;
         remember(taskId, info);
+        Looper looper = Looper.myLooper();
+        if (looper != null) for (long ms : SURFACE_CHECKS) {
+            final Object window = info;
+            new Handler(looper).postDelayed(new Runnable() {
+                @Override public void run() { fullSizeSurface(taskId, window, d); }
+            }, ms);
+        }
         return true;
+    }
+
+    /** La transizione di apertura puo' finire dopo firstScale e rimettere la superficie al 70%. */
+    private static final long[] SURFACE_CHECKS = {700, 1500};
+
+    /** Superficie di una finestra del monitor a grandezza piena, se la shell la crede a scala 1. */
+    private static void fullSizeSurface(int taskId, Object window, int d) {
+        try {
+            if (!ModuleState.enabled()) return;
+            Object shell = XposedHelpers.callStaticMethod(XposedHelpers.findClass(CONTROLLER, cl), "getInstance");
+            Object info = XposedHelpers.callMethod(XposedHelpers.callMethod(shell, "getMultiTaskingTaskRepository"),
+                    "getMiuiFreeformTaskInfo", taskId);
+            if (info != window || displayOf(info) != d) return;   // chiusa, a tutto schermo o sul telefono
+            Object ti = XposedHelpers.callMethod(info, "getTaskInfo");
+            Rect b = boundsOf(ti);
+            if (scaleOf(info, ti) != 1f || b == null || b.isEmpty()) return;
+            Object leash = XposedHelpers.callMethod(info, "getLeash");
+            if (!(leash instanceof SurfaceControl) || !((SurfaceControl) leash).isValid()) return;
+            SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+            t.setScale((SurfaceControl) leash, 1f, 1f);
+            t.setCrop((SurfaceControl) leash, new Rect(0, 0, b.width(), b.height()));
+            t.apply();
+        } catch (Throwable e) { if (logged++ < 5) XLog.e("[windows] superficie della finestra non riportata a scala 1", e); }
     }
 
     /** Ultimi limiti del monitor dati da toBounds a ogni task: {display, l, t, r, b}. */
